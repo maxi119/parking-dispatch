@@ -1585,6 +1585,7 @@
       if (ui.selected && !slotOf(ui.selected)) { ui.selected = null; ui.moveMode = false; }
       if (ui.suggestion && slotOf(ui.suggestion.plate)) ui.suggestion = null;
       ui.editRow = null;
+      ui.impact = null; ui.newDay = false;
       undoStack = [];
       invalidate();
       render();

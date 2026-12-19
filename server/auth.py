@@ -217,4 +217,10 @@ def yard_allowed(old, new):
     if old is None:
         return False
     keys = (set(old) | set(new)) - {"occ", "washing", "now"}
-    return all(old.get(k) == new.get(k) for k in keys)
+    return all(_same(old.get(k), new.get(k)) for k in keys)
+
+
+def _same(a, b):
+    """新版前端會補上空的欄位（例如 vehicles: {}），和舊資料沒有這個欄位視為相同。"""
+    empty = (None, {}, [])
+    return a == b or (a in empty and b in empty)

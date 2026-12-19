@@ -217,6 +217,9 @@ class UnitTest(unittest.TestCase):
         old = sample_state({"A1": "301"})
         self.assertTrue(yard_allowed(old, sample_state({"B1-01": "301"}, washing=True)))
         self.assertFalse(yard_allowed(old, sample_state({"A1": "301"}, routes=[{"name": "x"}])))
+        # 新版前端補上的空欄位，和舊資料沒有這個欄位視為相同；有內容就不行
+        self.assertTrue(yard_allowed(old, dict(old, vehicles={})))
+        self.assertFalse(yard_allowed(old, dict(old, vehicles={"305": {"status": "shop"}})))
         self.assertFalse(yard_allowed(None, old))
 
     def test_summarize(self):
