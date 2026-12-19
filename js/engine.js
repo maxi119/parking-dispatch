@@ -24,6 +24,9 @@
   };
 
   /* ---------- 時刻表 ---------- */
+  /* 換日時間：早於 04:00 的時間算前一個營運日的「翌」（例如 00:30 出車＝翌 00:30） */
+  PD.DAY_CUTOFF = 240;
+  PD.opTime = (m) => (m != null && m < PD.DAY_CUTOFF ? m + 1440 : m);
   PD.platesOf = (schedule) => [...new Set(schedule.map((r) => r.plate))].sort();
   /* off: true 的班次是停開（車輛停駛、維修、送廠且沒有轉給別台），引擎一律略過 */
   PD.tripsOf = (schedule, plate) =>
@@ -39,12 +42,10 @@
     return Math.max(0, Math.floor((first - 30) / 5) * 5);
   };
 
-  /* 時鐘時間（0–1439）換算成營運日分鐘：原本在晚上、過了午夜且還沒到第一班出車前 → 算「翌」；
-     到了 dayStart 才換成新的一天。prev＝上一次的營運日分鐘，ds＝PD.dayStart */
-  PD.operatingMinute = function (m, prev, ds) {
-    const pastMidnight = prev >= 1440 || prev - m > 720;
-    return pastMidnight && m < ds ? m + 1440 : m;
-  };
+  /* 時鐘時間（0–1439）換算成營運日分鐘：00:00–03:59 算前一個營運日的「翌」 */
+  PD.operatingMinute = (m) => (m < PD.DAY_CUTOFF ? m + 1440 : m);
+  /* 營運日的日期：04:00 以前算前一天 */
+  PD.opDateOf = (d) => PD.ymd(new Date(d.getTime() - PD.DAY_CUTOFF * 60000));
 
   /* 兩個班次時間重疊（回場空白＝連班不回站，視為到當天結束） */
   const tripEnd = (r) => (r.back != null ? r.back : 1440);
@@ -123,7 +124,7 @@
 
   /* CSV／Excel 貼上：有標題列時依標題對欄位，沒有時預設「車號,出車,回場,路線,備註」 */
   PD.parseCSV = function (text) {
-    const rows = [], errors = [];
+    const rows = [], errors = [], returns = [];
     const lines = String(text).replace(/^\uFEFF/, "").split(/\r?\n/);
     let col = { plate: 0, out: 1, back: 2, route: 3, note: 4 };
     let seenData = false;
@@ -140,9 +141,15 @@
       const get = (k) => (col[k] >= 0 ? cells[col[k]] || "" : "");
       const plate = get("plate");
       if (!plate) return;
-      const out = PD.t2m(get("out"));
-      let back = PD.t2m(get("back"));
+      const out = PD.opTime(PD.t2m(get("out")));
+      let back = PD.opTime(PD.t2m(get("back")));
       if (back != null && out != null && back <= out) back += 1440; // 回場早於出車＝隔天（半夜）回場
+      if (out == null && !get("out") && back != null) {
+        // 連班的回場那一筆：只填回場時間，接到同一台車前一筆沒有回場時間的班次
+        returns.push({ plate, back, line: i + 1, upto: rows.length });
+        seenData = true;
+        return;
+      }
       if (out == null) {
         if (!seenData && errors.length === 0 && rows.length === 0) return; // 無法辨識的標題列
         errors.push(`第 ${i + 1} 行：出車時間「${get("out")}」看不懂`);
@@ -152,7 +159,61 @@
       if (get("back") && back == null) errors.push(`第 ${i + 1} 行：回場時間「${get("back")}」看不懂，當作不回站`);
       rows.push({ plate, out, back, route: get("route"), note: get("note") });
     });
+    for (const r of returns) {
+      // 接到檔案裡在它前面、最近一筆同車號且沒有回場時間的班次；回場早於出車就當成隔天
+      const fits = (x) => (r.back > x.out ? r.back : r.back + 1440);
+      const best = rows.slice(0, r.upto).reverse().find((x) => x.plate === r.plate && x.back == null) || null;
+      if (best) best.back = fits(best);
+      else errors.push(`第 ${r.line} 行：${r.plate} 只有回場時間，找不到前一筆沒有回場時間的班次`);
+    }
     return { rows, errors };
+  };
+
+  /* 重複的班次：同一台車、同一個出車時間只留最後一筆（後面貼上的資料比較新） */
+  PD.dedupeSchedule = function (rows) {
+    const last = new Map();
+    rows.forEach((r, i) => last.set(r.plate + "|" + r.out, i));
+    const out = rows.filter((r, i) => last.get(r.plate + "|" + r.out) === i);
+    return { rows: out, removed: rows.length - out.length };
+  };
+
+  /* 時刻表要注意的地方：
+     noReturn：出車後沒有回場時間、後面也沒有班次（例如出場維修，當天不回站）
+     overlaps：同一台車前一班還沒回場，下一班就要出車（連班不回站的那筆不算） */
+  PD.scheduleIssues = function (schedule) {
+    const noReturn = [], overlaps = [];
+    const byPlate = {};
+    for (const r of schedule) if (!r.off && r.out != null) (byPlate[r.plate] = byPlate[r.plate] || []).push(r);
+    for (const p of Object.keys(byPlate).sort()) {
+      const trips = byPlate[p].sort((a, b) => a.out - b.out);
+      trips.forEach((a, i) => {
+        const b = trips[i + 1];
+        if (a.back == null && !b) noReturn.push(a);
+        if (b && (b.out === a.out || (a.back != null && b.out < a.back))) overlaps.push([a, b]);
+      });
+    }
+    return { noReturn, overlaps };
+  };
+
+  /* ---------- 平日、週六、週日、假日的時刻表 ---------- */
+  PD.DAY_TYPES = { weekday: "平日", sat: "週六", sun: "週日", holiday: "假日" };
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  PD.ymd = ymd;
+  /* holidays：國定假日的日期（YYYY-MM-DD） */
+  PD.dayTypeOf = function (date, holidays) {
+    if (holidays && holidays.has && holidays.has(ymd(date))) return "holiday";
+    const w = date.getDay();
+    return w === 6 ? "sat" : w === 0 ? "sun" : "weekday";
+  };
+  /* 沒有對應的時刻表時往下找：假日→週日→平日；週六→平日；週日→平日 */
+  PD.dayTypeChain = (type) => ({ holiday: ["holiday", "sun", "weekday"], sat: ["sat", "weekday"], sun: ["sun", "weekday"] }[type] || ["weekday"]);
+  /* saves：{名稱: {dayType, schedule}}。回傳該用的存檔名稱，沒有就 null */
+  PD.pickSave = function (saves, type) {
+    for (const t of PD.dayTypeChain(type)) {
+      const n = Object.keys(saves).sort().find((k) => saves[k].dayType === t && saves[k].schedule && saves[k].schedule.length);
+      if (n) return n;
+    }
+    return null;
   };
   PD.toCSV = function (schedule) {
     const t = (m) => (m == null ? "" : PD.m2t(m).replace("翌", ""));
