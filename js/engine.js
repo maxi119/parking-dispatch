@@ -1,0 +1,393 @@
+/* 調度引擎：出車檢查、衝突評估、入庫建議、整場重排、模擬（見 PLAN.md 第 3、4 節） */
+(function (root) {
+  "use strict";
+  const PD = (root.PD = root.PD || {});
+
+  PD.WEIGHTS = { conflict: 100, move: 50, slow: 10, soft: 3, staging: 30, wash: 6, washRes: 60, depth: 4, relocate: 20 };
+
+  /* ---------- 時間 ---------- */
+  PD.t2m = function (s) {
+    if (s == null) return null;
+    s = String(s).trim();
+    if (!s) return null;
+    const m = s.match(/^(\d{1,2})[:：]?(\d{2})$/);
+    if (!m || +m[1] > 47 || +m[2] > 59) return null;
+    return +m[1] * 60 + +m[2];
+  };
+  PD.m2t = function (m) {
+    if (m == null || !isFinite(m)) return "—";
+    const day = Math.floor(m / 1440);
+    const r = ((m % 1440) + 1440) % 1440;
+    const s = String(Math.floor(r / 60)).padStart(2, "0") + ":" + String(r % 60).padStart(2, "0");
+    return day > 0 ? "翌" + s : s;
+  };
+
+  /* ---------- 時刻表 ---------- */
+  PD.platesOf = (schedule) => [...new Set(schedule.map((r) => r.plate))].sort();
+  PD.tripsOf = (schedule, plate) =>
+    schedule.filter((r) => r.plate === plate && r.out != null).sort((a, b) => a.out - b.out);
+
+  /* 在時間 t 停在場內的車，下一次出車時間；今天沒有了就看明天第一班 */
+  PD.nextDep = function (schedule, plate, t) {
+    const trips = PD.tripsOf(schedule, plate);
+    if (!trips.length) return Infinity;
+    for (const r of trips) if (r.out >= t) return r.out;
+    return trips[0].out + 1440;
+  };
+  /* 停在場內、但依時刻表此刻應該在外面跑的車（出車時間已過還沒開走） */
+  PD.isOverdue = function (schedule, plate, t) {
+    const trips = PD.tripsOf(schedule, plate);
+    let last = null;
+    for (const r of trips) if (r.out < t) last = r;
+    return !!last && (last.back == null || last.back > t);
+  };
+  /* 場內車輛的下一次出車時間；應已出車的車當作「現在就要出車」 */
+  PD.depMapAt = function (schedule, plates, t) {
+    const m = {};
+    for (const p of plates) m[p] = PD.isOverdue(schedule, p, t) ? t : PD.nextDep(schedule, p, t);
+    return m;
+  };
+
+  PD.parseCSV = function (text) {
+    const rows = [], errors = [];
+    const lines = String(text).replace(/^﻿/, "").split(/\r?\n/);
+    lines.forEach((line, i) => {
+      if (!line.trim() || line.trim().startsWith("#")) return;
+      const cells = line.split(line.includes("\t") ? "\t" : ",").map((c) => c.trim().replace(/^"|"$/g, ""));
+      const plate = cells[0];
+      const out = PD.t2m(cells[1]);
+      const back = PD.t2m(cells[2]);
+      if (!plate) return;
+      if (out == null) {
+        if (rows.length === 0 && errors.length === 0) return; // 標題列
+        errors.push(`第 ${i + 1} 行：出車時間「${cells[1] || ""}」看不懂`);
+        return;
+      }
+      if (cells[2] && back == null) errors.push(`第 ${i + 1} 行：回場時間「${cells[2]}」看不懂，當作不回站`);
+      rows.push({ plate, out, back, note: cells[3] || "" });
+    });
+    return { rows, errors };
+  };
+  PD.toCSV = function (schedule) {
+    const t = (m) => (m == null ? "" : PD.m2t(m).replace("翌", ""));
+    const lines = ["車號,出車時間,回場時間,備註"];
+    schedule
+      .slice()
+      .sort((a, b) => a.plate.localeCompare(b.plate) || a.out - b.out)
+      .forEach((r) => lines.push([r.plate, t(r.out), t(r.back), r.note || ""].join(",")));
+    return lines.join("\n");
+  };
+
+  /* ---------- 出車檢查（AND-OR 出口路徑，取成本最低的通路） ---------- */
+  PD.zoneRatio = function (depot, occ, z) {
+    const ids = depot.zones[z] || [];
+    return ids.length ? ids.filter((id) => occ[id]).length / ids.length : 0;
+  };
+  PD.exitStatus = function (depot, occ, slotId) {
+    const s = depot.slots[slotId];
+    let best = null, least = null;
+    for (const p of s.exitPaths) {
+      const blockers = p.clear.filter((id) => occ[id]);
+      if (!blockers.length) {
+        if (!best || p.cost < best.cost) best = { ok: true, cost: p.cost, via: p.via, blockers: [] };
+      } else if (
+        !least ||
+        blockers.length < least.blockers.length ||
+        (blockers.length === least.blockers.length && p.cost < least.cost)
+      ) {
+        least = { ok: false, cost: p.cost, via: p.via, blockers };
+      }
+    }
+    const res = best || least || { ok: true, cost: 1, via: "直出", blockers: [] };
+    res.soft = s.softBlockedBy.some((z) => PD.zoneRatio(depot, occ, z) >= depot.softFullRatio);
+    return res;
+  };
+
+  /* ---------- 依出車順序評估整場（拓撲順序檢查） ---------- */
+  PD.evaluate = function (depot, occ, depMap) {
+    const cars = Object.keys(occ)
+      .filter((id) => occ[id])
+      .map((id) => ({ slot: id, plate: occ[id], dep: depMap[occ[id]] != null ? depMap[occ[id]] : Infinity, depth: depot.slots[id].depth }));
+    cars.sort((a, b) => (a.dep === b.dep ? a.depth - b.depth : a.dep - b.dep));
+    const o = Object.assign({}, occ);
+    const byPlate = {};
+    let conflicts = 0, moves = 0, slow = 0, soft = 0;
+    for (const c of cars) {
+      const st = PD.exitStatus(depot, o, c.slot);
+      byPlate[c.plate] = {
+        slot: c.slot, plate: c.plate, dep: c.dep,
+        ok: st.ok, via: st.via, cost: st.cost, soft: st.soft,
+        blockers: st.blockers.map((id) => ({ slot: id, plate: o[id] })),
+      };
+      if (isFinite(c.dep)) {
+        if (!st.ok) { conflicts++; moves += st.blockers.length; }
+        else if (st.cost > 1) slow++;
+        if (st.soft) soft++;
+      }
+      delete o[c.slot];
+    }
+    return { byPlate, conflicts, moves, slow, soft };
+  };
+
+  PD.totalCost = function (depot, occ, depMap, opts) {
+    const W = PD.WEIGHTS;
+    const ev = PD.evaluate(depot, occ, depMap);
+    let c = ev.conflicts * W.conflict + ev.moves * W.move + ev.slow * W.slow + ev.soft * W.soft;
+    for (const id of Object.keys(occ)) {
+      if (!occ[id]) continue;
+      if (opts && opts.origin && opts.origin[id] !== occ[id]) c += opts.moveCost != null ? opts.moveCost : W.relocate;
+      const s = depot.slots[id];
+      if (s.zoneType === "staging") c += W.staging;
+      if (s.zoneType === "wash") {
+        c += W.wash;
+        if (opts && opts.washing) c += 1000;
+        if (opts && opts.washRes && depMap[occ[id]] > opts.washRes.from) c += W.washRes;
+      }
+    }
+    return c;
+  };
+
+  /* ---------- 入庫建議 ---------- */
+  PD.suggestCore = function (depot, occ, plate, dep, depMap, opts) {
+    opts = opts || {};
+    const W = PD.WEIGHTS;
+    const base = PD.evaluate(depot, occ, depMap);
+    const dm = Object.assign({}, depMap, { [plate]: dep });
+    const refDeps = (opts.refDeps || Object.values(occ).filter(Boolean).map((p) => dm[p]).concat([dep])).filter(isFinite);
+    const frac = refDeps.length > 1 ? refDeps.filter((d) => d < dep).length / (refDeps.length - 1) : 0.5;
+    const desired = 2 + frac * 2; // 早出 → 淺（A 區），晚出 → 深（B 後排）
+    const out = [];
+
+    for (const id of depot.order) {
+      if (occ[id]) continue;
+      const s = depot.slots[id];
+      if (s.zoneType === "wash" && opts.washing) continue;
+      const occ2 = Object.assign({}, occ, { [id]: plate });
+      const ev = PD.evaluate(depot, occ2, dm);
+      const me = ev.byPlate[plate];
+      const reasons = [];
+      let score =
+        (ev.conflicts - base.conflicts) * W.conflict +
+        (ev.moves - base.moves) * W.move +
+        (ev.slow - base.slow) * W.slow +
+        Math.max(0, ev.soft - base.soft) * W.soft;
+
+      if (!me.ok) reasons.push({ lv: "bad", t: `出車時（${PD.m2t(dep)}）會被 ${me.blockers.map((b) => b.plate).join("、")} 擋住` });
+      else if (me.cost > 1) reasons.push({ lv: "warn", t: `出車要${me.via}（來回 ${me.cost} 次）` });
+
+      let harm = false;
+      for (const r of Object.values(ev.byPlate)) {
+        if (r.plate === plate || !isFinite(r.dep)) continue;
+        const b = base.byPlate[r.plate];
+        if (!r.ok && r.blockers.some((x) => x.plate === plate)) {
+          reasons.push({ lv: "bad", t: `會擋住 ${r.plate}（${PD.m2t(r.dep)} 出車）` });
+          harm = true;
+        } else if (r.ok && r.cost > 1 && b && b.ok && b.cost === 1) {
+          reasons.push({ lv: "warn", t: `${r.plate} 出車要改成斜出` });
+          harm = true;
+        }
+      }
+      if (s.zoneType === "staging") {
+        score += W.staging;
+        reasons.push({ lv: "warn", t: "出口待發位：會擋住 B 區進出，必須比 B 區的車都早出" });
+      }
+      if (s.zoneType === "wash") {
+        score += W.wash;
+        if (opts.washRes && dep > opts.washRes.from && (opts.now || 0) < opts.washRes.to) {
+          score += W.washRes;
+          reasons.push({ lv: "bad", t: `預約洗車 ${PD.m2t(opts.washRes.from)} 前不會開走，到時要移車` });
+        } else reasons.push({ lv: "info", t: "停在洗車區（洗車前要清空）" });
+      }
+      if (me.ok && me.soft) reasons.push({ lv: "warn", t: "B 區快滿，進出比較慢" });
+      if (s.zoneType !== "staging") score += Math.abs(s.depth - desired) * W.depth;
+      if (me.ok && me.cost === 1 && !harm) reasons.unshift({ lv: "ok", t: "不擋別台、不被擋，直出" });
+
+      out.push({ slot: id, score: Math.round(score * 10) / 10, reasons, me });
+    }
+    out.sort((a, b) => a.score - b.score || depot.slots[b.slot].depth - depot.slots[a.slot].depth);
+    return out;
+  };
+
+  PD.suggest = function (depot, st, plate, t) {
+    const plates = Object.values(st.occ).filter(Boolean);
+    const dm = PD.depMapAt(st.schedule, plates, t);
+    const dep = PD.nextDep(st.schedule, plate, t);
+    return { plate, dep, list: PD.suggestCore(depot, st.occ, plate, dep, dm, { washing: st.washing, washRes: st.washRes, now: t }) };
+  };
+
+  /* ---------- 整場重排：貪婪放置 + 交換的局部搜尋 ---------- */
+  PD.arrangeAll = function (depot, plates, depMap, opts) {
+    opts = opts || {};
+    const key = (p) => (isFinite(depMap[p]) ? depMap[p] : 1e9);
+    const order = plates.slice().sort((a, b) => key(b) - key(a)); // 最晚出車的先放
+    const refDeps = plates.map((p) => depMap[p]);
+    const occ = {}, unplaced = [];
+    for (const p of order) {
+      const list = PD.suggestCore(depot, occ, p, depMap[p], depMap, Object.assign({}, opts, { refDeps }));
+      if (list.length) occ[list[0].slot] = p;
+      else unplaced.push(p);
+    }
+    return { occ, unplaced };
+  };
+
+  PD.improve = function (depot, occ, depMap, opts) {
+    opts = opts || {};
+    occ = Object.assign({}, occ);
+    const ids = depot.order.filter((id) => !(opts.washing && depot.slots[id].zoneType === "wash"));
+    let cur = PD.totalCost(depot, occ, depMap, opts);
+    let rounds = 0;
+    for (; rounds < 8; rounds++) {
+      let improved = false;
+      for (let i = 0; i < ids.length; i++) {
+        for (let j = i + 1; j < ids.length; j++) {
+          const a = occ[ids[i]], b = occ[ids[j]];
+          if (!a && !b) continue;
+          const set = (id, v) => (v ? (occ[id] = v) : delete occ[id]);
+          set(ids[i], b); set(ids[j], a);
+          const c = PD.totalCost(depot, occ, depMap, opts);
+          if (c < cur - 1e-9) { cur = c; improved = true; }
+          else { set(ids[i], a); set(ids[j], b); }
+        }
+      }
+      if (!improved) break;
+    }
+    return { occ, cost: cur, rounds };
+  };
+
+  /* opts.origin：目前的停法。有給的話，每移動一台車也算成本，盡量少移車 */
+  PD.rearrange = function (depot, plates, depMap, opts) {
+    opts = opts || {};
+    const r = PD.arrangeAll(depot, plates, depMap, opts);
+    let best = Object.assign(PD.improve(depot, r.occ, depMap, opts), { unplaced: r.unplaced });
+    if (opts.origin) {
+      const fromHere = PD.improve(depot, opts.origin, depMap, opts);
+      if (!r.unplaced.length) best.cost = PD.totalCost(depot, best.occ, depMap, opts);
+      if (r.unplaced.length || fromHere.cost <= best.cost) best = Object.assign(fromHere, { unplaced: [] });
+    }
+    const origin = opts.origin || {};
+    const slotIn = (occ, p) => Object.keys(occ).find((id) => occ[id] === p);
+    const moved = plates.filter((p) => slotIn(best.occ, p) !== slotIn(origin, p));
+    return { occ: best.occ, unplaced: best.unplaced, cost: best.cost, moved };
+  };
+
+  /* ---------- 模擬：依時刻表快轉 ---------- */
+  PD.simulate = function (depot, st, t0, tEnd) {
+    tEnd = tEnd != null ? tEnd : 1440;
+    const occ = Object.assign({}, st.occ);
+    let washing = !!st.washing;
+    const events = [];
+    for (const r of st.schedule) {
+      if (r.out != null && r.out >= t0 && r.out <= tEnd) events.push({ t: r.out, k: 1, type: "out", plate: r.plate });
+      if (r.back != null && r.back >= t0 && r.back <= tEnd) events.push({ t: r.back, k: 2, type: "back", plate: r.plate });
+    }
+    if (st.washRes) {
+      if (st.washRes.from >= t0) events.push({ t: st.washRes.from, k: 0, type: "washStart" });
+      if (st.washRes.to >= t0) events.push({ t: st.washRes.to, k: 3, type: "washEnd" });
+    }
+    events.sort((a, b) => a.t - b.t || a.k - b.k);
+
+    const all = new Set(st.schedule.map((r) => r.plate));
+    Object.values(occ).forEach((p) => p && all.add(p));
+    const slotOf = (p) => Object.keys(occ).find((id) => occ[id] === p);
+    const inCount = () => Object.values(occ).filter(Boolean).length;
+    const log = [];
+    const sum = { departures: 0, arrivals: 0, conflicts: 0, moves: 0, slow: 0, overflow: 0, washMoves: 0 };
+    const timeline = [{ t: t0, out: all.size - inCount() }];
+    const push = (e, lv, msg, extra) =>
+      log.push(Object.assign({ t: e.t, type: e.type, plate: e.plate, lv, msg, snap: Object.assign({}, occ) }, extra || {}));
+    const placeBest = (plate, t) => {
+      const plates = Object.values(occ).filter(Boolean);
+      const dm = PD.depMapAt(st.schedule, plates, t);
+      const dep = PD.nextDep(st.schedule, plate, t);
+      const list = PD.suggestCore(depot, occ, plate, dep, dm, { washing, washRes: st.washRes, now: t });
+      if (!list.length) return null;
+      occ[list[0].slot] = plate;
+      return { best: list[0], dep };
+    };
+    const lvOf = (reasons) =>
+      reasons.some((r) => r.lv === "bad") ? "bad" : reasons.some((r) => r.lv === "warn") ? "warn" : "ok";
+
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (e.type === "out") {
+        /* 同一時間出車：前面（淺）的車先出，避免假衝突 */
+        let j = i;
+        while (j + 1 < events.length && events[j + 1].type === "out" && events[j + 1].t === e.t) j++;
+        if (j > i) {
+          const depthOf = (ev) => { const s = slotOf(ev.plate); return s ? depot.slots[s].depth : 99; };
+          const group = events.slice(i, j + 1).sort((a, b) => depthOf(a) - depthOf(b));
+          events.splice(i, group.length, ...group);
+          if (events[i] !== e) { i--; continue; }
+        }
+        const slot = slotOf(e.plate);
+        if (!slot) continue; // 不在場內（連班不回站）
+        const s = PD.exitStatus(depot, occ, slot);
+        sum.departures++;
+        if (!s.ok) {
+          sum.conflicts++;
+          sum.moves += s.blockers.length;
+          push(e, "bad", `${e.plate} 從 ${slot} 出車，被 ${s.blockers.map((id) => occ[id]).join("、")} 擋住，需移車 ${s.blockers.length} 次`, { slot, hl: s.blockers });
+        } else if (s.cost > 1) {
+          sum.slow++;
+          push(e, "warn", `${e.plate} 從 ${slot} ${s.via}（來回 ${s.cost} 次）`, { slot });
+        } else {
+          push(e, "ok", `${e.plate} 從 ${slot} 出車`, { slot });
+        }
+        delete occ[slot];
+      } else if (e.type === "back") {
+        if (slotOf(e.plate)) continue;
+        sum.arrivals++;
+        const r = placeBest(e.plate, e.t);
+        if (!r) { sum.overflow++; push(e, "bad", `${e.plate} 回場，沒有空位`); continue; }
+        push(e, lvOf(r.best.reasons), `${e.plate} 回場 → ${r.best.slot}（下次出車 ${PD.m2t(r.dep)}）`, {
+          slot: r.best.slot, reasons: r.best.reasons.map((x) => x.t),
+        });
+      } else if (e.type === "washStart") {
+        washing = true;
+        const inWash = depot.washSlots.filter((id) => occ[id]);
+        push(e, inWash.length ? "warn" : "ok", inWash.length ? `開始洗車，洗車區有 ${inWash.length} 台要移走` : "開始洗車，洗車區已淨空");
+        for (const id of inWash) {
+          const plate = occ[id];
+          delete occ[id];
+          const r = placeBest(plate, e.t);
+          sum.washMoves++;
+          if (!r) { occ[id] = plate; push({ t: e.t, type: "move", plate }, "bad", `${plate} 沒有空位可移，洗車區無法清空`); }
+          else push({ t: e.t, type: "move", plate }, lvOf(r.best.reasons), `${plate} 從 ${id} 移到 ${r.best.slot}`, { slot: r.best.slot });
+        }
+      } else if (e.type === "washEnd") {
+        washing = false;
+        push(e, "ok", "洗車結束，洗車區可停車");
+      }
+      timeline.push({ t: e.t, out: all.size - inCount() });
+    }
+
+    /* 可洗車時段：在外面的車 ≥ 洗車區車位數，且持續 30 分鐘以上 */
+    const need = depot.washSlots.length;
+    const washWindows = [];
+    let start = null;
+    for (let i = 0; i < timeline.length; i++) {
+      const okNow = timeline[i].out >= need;
+      if (okNow && start == null) start = timeline[i].t;
+      if (!okNow && start != null) {
+        if (timeline[i].t - start >= 30) washWindows.push({ from: start, to: timeline[i].t });
+        start = null;
+      }
+    }
+    if (start != null && tEnd - start >= 30) washWindows.push({ from: start, to: tEnd });
+
+    /* 收班後：依隔天出車檢查，並試算整場重排的效果 */
+    const plates = Object.values(occ).filter(Boolean);
+    const dmEnd = PD.depMapAt(st.schedule, plates, tEnd);
+    const night = PD.evaluate(depot, occ, dmEnd);
+    const re = PD.rearrange(depot, plates, dmEnd, { washing, washRes: null, origin: occ });
+    const reEv = PD.evaluate(depot, re.occ, dmEnd);
+    const night2 = {
+      before: { conflicts: night.conflicts, moves: night.moves, slow: night.slow },
+      after: { conflicts: reEv.conflicts, moves: reEv.moves, slow: reEv.slow },
+      occ: re.unplaced.length ? null : re.occ,
+      moved: re.unplaced.length ? 0 : re.moved.length,
+    };
+
+    return { log, sum, washWindows, finalOcc: occ, night: night2 };
+  };
+})(typeof window !== "undefined" ? window : globalThis);

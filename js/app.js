@@ -1,0 +1,813 @@
+/* 畫面與操作 */
+(function () {
+  "use strict";
+  const PD = window.PD;
+  const $ = (s) => document.querySelector(s);
+  const KEY = "pd.current";
+  const SAVES = "pd.saves";
+  const NS = "http://www.w3.org/2000/svg";
+
+  const COLOR = {
+    text: "#111827", muted: "#64748b",
+    empty: "#f1f5f9", emptyS: "#cbd5e1",
+    staging: "#f5f3ff", stagingS: "#a78bfa",
+    wash: "#eff6ff", washS: "#93c5fd", washing: "#bfdbfe",
+    ok: "#dcfce7", okS: "#16a34a",
+    slow: "#fef3c7", slowS: "#d97706",
+    bad: "#fee2e2", badS: "#dc2626",
+    sel: "#0ea5e9",
+  };
+
+  let S; // 存檔的狀態
+  let depot;
+  const ui = { tab: "arrive", selected: null, moveMode: false, suggestion: null, hoverSlot: null, arrPlate: "", arrTime: null };
+  let undoStack = [];
+  let sim = null;
+  let replay = null; // { idx, entry }
+
+  /* ---------- 狀態 ---------- */
+  function freshState() {
+    const st = {
+      depotCfg: PD.clone(PD.DEFAULT_DEPOT),
+      schedule: PD.demoSchedule(7),
+      occ: {}, now: PD.t2m("04:30"), washing: false, washRes: null,
+    };
+    depot = PD.buildDepot(st.depotCfg);
+    const plates = PD.platesOf(st.schedule);
+    st.occ = PD.rearrange(depot, plates, PD.depMapAt(st.schedule, plates, st.now), {}).occ;
+    return st;
+  }
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) {
+        S = JSON.parse(raw);
+        depot = PD.buildDepot(S.depotCfg);
+        return;
+      }
+    } catch (e) { console.warn(e); }
+    S = freshState();
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { console.warn(e); }
+  }
+  function pushUndo() {
+    undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing }));
+    if (undoStack.length > 30) undoStack.shift();
+  }
+  function invalidate() { sim = null; replay = null; }
+
+  const slotOf = (plate) => Object.keys(S.occ).find((id) => S.occ[id] === plate);
+  const inDepot = () => new Set(Object.values(S.occ).filter(Boolean));
+  const allPlates = () => {
+    const set = new Set(PD.platesOf(S.schedule));
+    inDepot().forEach((p) => set.add(p));
+    return [...set].sort();
+  };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  function currentView() {
+    const occ = replay ? replay.entry.snap : S.occ;
+    const t = replay ? replay.entry.t : S.now;
+    const plates = Object.values(occ).filter(Boolean);
+    const dm = PD.depMapAt(S.schedule, plates, t);
+    const overdue = new Set(plates.filter((p) => PD.isOverdue(S.schedule, p, t)));
+    return { occ, t, dm, overdue, ev: PD.evaluate(depot, occ, dm) };
+  }
+
+  function toast(msg) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => (el.hidden = true), 2600);
+  }
+
+  /* ---------- 繪圖 ---------- */
+  function el(tag, attrs, parent, text) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  function slotStyle(s, plate, r, view) {
+    if (!plate) {
+      if (s.zoneType === "wash") return S.washing && !replay ? [COLOR.washing, COLOR.washS, ""] : [COLOR.wash, COLOR.washS, "4 3"];
+      if (s.zoneType === "staging") return [COLOR.staging, COLOR.stagingS, "4 3"];
+      return [COLOR.empty, COLOR.emptyS, "4 3"];
+    }
+    if (!r || !isFinite(r.dep)) return ["#fff", COLOR.muted, ""];
+    if (!r.ok) return [COLOR.bad, COLOR.badS, ""];
+    if (r.cost > 1) return [COLOR.slow, COLOR.slowS, ""];
+    if (r.soft) return [COLOR.ok, COLOR.slowS, "5 3"];
+    return [COLOR.ok, COLOR.okS, ""];
+  }
+
+  function drawMap(svg, view, opts) {
+    opts = opts || {};
+    svg.innerHTML = "";
+    const font = "Noto Sans TC, Microsoft JhengHei, sans-serif";
+    el("rect", { x: 0, y: 0, width: 1000, height: 520, fill: "#ffffff" }, svg);
+
+    /* 通道與出入口 */
+    el("rect", { x: 0, y: 160, width: 830, height: 132, fill: "#f8fafc" }, svg);
+    const ent = depot.cfg.entrance;
+    if (ent) {
+      el("path", { d: `M ${ent.x + 26} ${ent.y - 8} l -18 8 l 18 8`, fill: "none", stroke: COLOR.muted, "stroke-width": 2 }, svg);
+      el("text", { x: ent.x, y: ent.y - 16, "font-size": 12, fill: COLOR.muted, "font-family": font }, svg, ent.label || "出入口");
+    }
+
+    /* 區塊標籤 */
+    for (const z of depot.cfg.zones) {
+      const ids = depot.zones[z.id];
+      if (!ids.length) continue;
+      const xs = ids.map((id) => depot.slots[id].x), ys = ids.map((id) => depot.slots[id].y);
+      let label = z.name || z.id;
+      if (z.type === "wash" && S.washing && !replay) label += "（洗車中）";
+      el("text", { x: Math.min(...xs), y: Math.min(...ys) - 6, "font-size": 13, "font-weight": 700, fill: "#334155", "font-family": font }, svg, label);
+    }
+
+    const sel = !opts.plain && ui.selected ? view.ev.byPlate[ui.selected] : null;
+    const sugRank = {};
+    if (!opts.plain && ui.suggestion && !replay) ui.suggestion.list.slice(0, 3).forEach((x, i) => (sugRank[x.slot] = i + 1));
+    const hl = new Set(!opts.plain && replay && replay.entry.hl ? replay.entry.hl : []);
+    const replaySlot = !opts.plain && replay ? replay.entry.slot : null;
+
+    for (const id of depot.order) {
+      const s = depot.slots[id];
+      const plate = view.occ[id];
+      const r = plate ? view.ev.byPlate[plate] : null;
+      const [fill, stroke, dash] = slotStyle(s, plate, r, view);
+      const g = el("g", { class: "slot", "data-slot": id }, svg);
+      let sw = 1.5, st = stroke;
+      if (sel && sel.slot === id) { st = COLOR.sel; sw = 3.5; }
+      if (sugRank[id]) { st = COLOR.sel; sw = ui.hoverSlot === id ? 4 : 2.5; }
+      if (hl.has(id)) { st = COLOR.badS; sw = 3.5; }
+      if (replaySlot === id) { st = COLOR.sel; sw = 3.5; }
+      el("rect", { x: s.x, y: s.y, width: s.w, height: s.h, rx: 4, fill, stroke: st, "stroke-width": sw, "stroke-dasharray": dash }, g);
+
+      const cx = s.x + s.w / 2, narrow = s.w < 60;
+      if (plate) {
+        const dep = view.overdue && view.overdue.has(plate) ? "應已出車" : r && isFinite(r.dep) ? PD.m2t(r.dep) : "—";
+        if (narrow) {
+          el("text", { x: cx, y: s.y + s.h / 2 - 4, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: COLOR.text, "font-family": font }, g, plate);
+          el("text", { x: cx, y: s.y + s.h / 2 + 12, "text-anchor": "middle", "font-size": 9.5, fill: COLOR.muted, "font-family": font }, g, dep);
+        } else {
+          el("text", { x: cx, y: s.y + s.h / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: COLOR.text, "font-family": font }, g)
+            .innerHTML = `<tspan font-weight="700">${esc(plate)}</tspan><tspan fill="${COLOR.muted}" font-size="11">  → ${esc(dep)}</tspan>`;
+        }
+      } else {
+        el("text", { x: cx, y: s.y + (narrow ? s.h - 6 : s.h / 2 + 4), "text-anchor": "middle", "font-size": narrow ? 9 : 11, fill: "#94a3b8", "font-family": font }, g,
+          narrow ? id.replace(/^B\d-/, "") : id);
+      }
+      if (sugRank[id]) {
+        el("circle", { cx: s.x + s.w - 2, cy: s.y + 2, r: 9, fill: COLOR.sel }, g);
+        el("text", { x: s.x + s.w - 2, y: s.y + 6, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "#fff", "font-family": font }, g, sugRank[id]);
+      }
+    }
+
+    /* B 區排別標示 */
+    const b = depot.zones.B;
+    if (b && b.length) {
+      const f = depot.slots[b[0]];
+      el("text", { x: f.x - 8, y: f.y + f.h / 2, "text-anchor": "end", "font-size": 11, fill: COLOR.muted, "font-family": font }, svg, "前排");
+      const back = b.find((id) => depot.slots[id].row === 2);
+      if (back) {
+        const k = depot.slots[back];
+        el("text", { x: k.x - 8, y: k.y + k.h / 2, "text-anchor": "end", "font-size": 11, fill: COLOR.muted, "font-family": font }, svg, "後排");
+      }
+    }
+
+    /* 被誰擋：畫線 */
+    if (sel && sel.blockers.length) {
+      const t = depot.slots[sel.slot];
+      for (const bl of sel.blockers) {
+        const f = depot.slots[bl.slot];
+        el("line", {
+          x1: f.x + f.w / 2, y1: f.y + f.h / 2, x2: t.x + t.w / 2, y2: t.y + t.h / 2,
+          stroke: COLOR.badS, "stroke-width": 2.5, "stroke-dasharray": "6 4",
+        }, svg);
+      }
+    }
+    if (opts.title) {
+      el("text", { x: 990, y: 508, "text-anchor": "end", "font-size": 12, fill: COLOR.muted, "font-family": font }, svg, opts.title);
+    }
+  }
+
+  /* ---------- 標頭 ---------- */
+  function renderHeader(view) {
+    $("#depot-name").textContent = depot.name;
+    $("#now").value = PD.m2t(S.now % 1440);
+    const total = depot.order.length;
+    const used = Object.values(S.occ).filter(Boolean).length;
+    const ev = view.ev;
+    $("#stats").innerHTML =
+      `<span>場內 <b>${used}</b> / ${total}</span>` +
+      `<span class="${ev.conflicts ? "bad" : ""}">衝突 <b>${ev.conflicts}</b></span>` +
+      `<span class="${ev.moves ? "bad" : ""}">需移車 <b>${ev.moves}</b></span>` +
+      `<span class="${ev.slow ? "warn" : ""}">斜出 <b>${ev.slow}</b></span>` +
+      (view.overdue.size ? `<span class="bad">應已出車 <b>${view.overdue.size}</b></span>` : "") +
+      (S.washing ? `<span class="warn">洗車中</span>` : "");
+    $("#btn-undo").disabled = !undoStack.length;
+
+    const bar = $("#replay-bar");
+    if (replay) {
+      bar.hidden = false;
+      bar.innerHTML = `<span>回放中：<b>${PD.m2t(replay.entry.t)}</b>　${esc(replay.entry.msg)}</span><button id="replay-exit">返回現況</button>`;
+      $("#replay-exit").onclick = () => { replay = null; render(); };
+    } else bar.hidden = true;
+  }
+
+  /* ---------- 選取的車 ---------- */
+  function renderSelection(view) {
+    const box = $("#selection");
+    if (replay || !ui.selected || !slotOf(ui.selected)) {
+      box.innerHTML = ui.moveMode ? "" : "";
+      if (!replay && ui.selected && !slotOf(ui.selected)) ui.selected = null;
+      return;
+    }
+    const r = view.ev.byPlate[ui.selected];
+    let status;
+    if (!isFinite(r.dep)) status = "時刻表沒有這台車";
+    else if (!r.ok) status = `<span style="color:${COLOR.badS}">出車時會被 ${r.blockers.map((b) => `${esc(b.plate)}（${b.slot}）`).join("、")} 擋住，需移車 ${r.blockers.length} 次</span>`;
+    else if (r.cost > 1) status = `<span style="color:${COLOR.slowS}">出車要${r.via}（來回 ${r.cost} 次）</span>`;
+    else status = `<span style="color:${COLOR.okS}">直出</span>`;
+    if (r.soft) status += `　<span style="color:${COLOR.slowS}">B 區快滿，進出較慢</span>`;
+    box.innerHTML = `<div class="card">
+      <b style="font-size:16px">${esc(ui.selected)}</b>
+      <span>車位 <b>${r.slot}</b></span>
+      <span>下次出車 <b>${PD.m2t(r.dep)}</b></span>
+      <span>${status}</span>
+      <span class="row" style="margin:0">
+        <button id="sel-move" class="${ui.moveMode ? "primary" : ""}">${ui.moveMode ? "點一個空位…" : "移動"}</button>
+        <button id="sel-out">出場</button>
+        <button id="sel-close">取消選取</button>
+      </span></div>`;
+    $("#sel-move").onclick = () => { ui.moveMode = !ui.moveMode; render(); };
+    $("#sel-out").onclick = () => {
+      pushUndo();
+      delete S.occ[r.slot];
+      toast(`${ui.selected} 已出場`);
+      ui.selected = null; ui.moveMode = false;
+      invalidate(); render();
+    };
+    $("#sel-close").onclick = () => { ui.selected = null; ui.moveMode = false; render(); };
+  }
+
+  function onSlotClick(id) {
+    if (replay) return;
+    const plate = S.occ[id];
+    const s = depot.slots[id];
+    if (!plate && s.zoneType === "wash" && S.washing) { toast("洗車中，洗車區不能停車"); return; }
+    if (!plate && ui.moveMode && ui.selected) {
+      pushUndo();
+      delete S.occ[slotOf(ui.selected)];
+      S.occ[id] = ui.selected;
+      toast(`${ui.selected} 移到 ${id}`);
+      ui.moveMode = false;
+      invalidate(); render();
+      return;
+    }
+    if (!plate && ui.suggestion) { park(ui.suggestion.plate, id); return; }
+    if (plate) { ui.selected = ui.selected === plate ? null : plate; ui.moveMode = false; }
+    else ui.selected = null;
+    render();
+  }
+
+  function park(plate, slot) {
+    pushUndo();
+    const t = ui.arrTime != null ? ui.arrTime : S.now;
+    const old = slotOf(plate);
+    if (old) delete S.occ[old];
+    S.occ[slot] = plate;
+    if (t > S.now) S.now = t;
+    toast(`${plate} 停入 ${slot}`);
+    ui.suggestion = null; ui.arrPlate = ""; ui.arrTime = null; ui.selected = plate;
+    invalidate(); render();
+  }
+
+  /* ---------- 分頁 ---------- */
+  const tabs = {};
+
+  tabs.arrive = function (p, view) {
+    const inside = inDepot();
+    const outside = allPlates().filter((x) => !inside.has(x));
+    const soon = S.schedule
+      .filter((r) => r.back != null && !inside.has(r.plate) && r.back >= S.now - 30 && r.back <= S.now + 120)
+      .sort((a, b) => a.back - b.back);
+    const empties = depot.order.filter((id) => !S.occ[id] && !(S.washing && depot.slots[id].zoneType === "wash")).length;
+    let h = `<h3>車輛回場</h3>
+      <div class="row"><label>車號 <input id="arr-plate" list="plates-out" size="8" value="${esc(ui.arrPlate)}"></label>
+      <datalist id="plates-out">${outside.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
+      <label>時間 <input type="time" id="arr-time" step="300" value="${PD.m2t((ui.arrTime != null ? ui.arrTime : S.now) % 1440)}"></label>
+      <button id="arr-go" class="primary">建議車位</button></div>
+      <div class="muted">空位 ${empties} 個。可停：${outside.length} 台不在場內。</div>`;
+    if (soon.length) {
+      h += `<div class="row"><span class="muted">即將回場：</span><span class="chips">${soon
+        .map((r) => `<button data-soon="${esc(r.plate)}" data-t="${r.back}">${esc(r.plate)} ${PD.m2t(r.back)}</button>`).join("")}</span></div>`;
+    }
+    const sg = ui.suggestion;
+    if (sg) {
+      h += `<h3 style="margin-top:14px">${esc(sg.plate)} 的建議車位</h3>
+        <div class="muted">下次出車 ${PD.m2t(sg.dep)}。點卡片在圖上標出位置；也可以直接點圖上的空位停入。</div>`;
+      if (!sg.list.length) h += `<div class="card" style="color:${COLOR.badS}">沒有空位</div>`;
+      sg.list.slice(0, 3).forEach((x, i) => {
+        h += `<div class="card ${ui.hoverSlot === x.slot ? "hl" : ""}" data-hover="${x.slot}">
+          <div class="sug-head"><span><span class="rank">${i + 1}</span><b>${x.slot}</b>
+          <span class="muted">（${esc(depot.zoneById[depot.slots[x.slot].zone].name)}，分數 ${x.score}，越低越好）</span></span>
+          <button class="primary" data-park="${x.slot}">停入</button></div>
+          <ul class="reasons">${x.reasons.map((r) => `<li class="${r.lv}">${esc(r.t)}</li>`).join("")}</ul></div>`;
+      });
+      if (sg.list.length > 3) {
+        h += `<details><summary class="muted">其他車位（${sg.list.length - 3}）</summary><table><tr><th>車位</th><th>分數</th><th>說明</th><th></th></tr>${sg.list
+          .slice(3)
+          .map((x) => `<tr><td>${x.slot}</td><td>${x.score}</td><td>${esc(x.reasons.map((r) => r.t).join("；"))}</td><td><button data-park="${x.slot}">停入</button></td></tr>`)
+          .join("")}</table></details>`;
+      }
+      h += `<div class="row"><button id="arr-cancel">取消</button></div>`;
+    }
+    p.innerHTML = h;
+
+    $("#arr-plate").oninput = (e) => (ui.arrPlate = e.target.value.trim());
+    $("#arr-time").onchange = (e) => (ui.arrTime = PD.t2m(e.target.value));
+    $("#arr-go").onclick = () => {
+      const plate = $("#arr-plate").value.trim();
+      if (!plate) { toast("請輸入車號"); return; }
+      if (slotOf(plate)) { toast(`${plate} 已經在 ${slotOf(plate)}，會改成移位建議`); }
+      ui.arrPlate = plate;
+      const t = PD.t2m($("#arr-time").value);
+      ui.arrTime = t != null ? t : S.now;
+      const occ = Object.assign({}, S.occ);
+      const old = slotOf(plate);
+      if (old) delete occ[old];
+      ui.suggestion = PD.suggest(depot, Object.assign({}, S, { occ }), plate, ui.arrTime);
+      ui.selected = null;
+      render();
+    };
+    p.querySelectorAll("[data-soon]").forEach((b) => (b.onclick = () => {
+      ui.arrPlate = b.dataset.soon; ui.arrTime = +b.dataset.t;
+      render(); $("#arr-go").click();
+    }));
+    p.querySelectorAll("[data-park]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); park(ui.suggestion.plate, b.dataset.park); }));
+    p.querySelectorAll("[data-hover]").forEach((c) => {
+      c.onmouseenter = () => { ui.hoverSlot = c.dataset.hover; renderMapOnly(); };
+      c.onmouseleave = () => { ui.hoverSlot = null; renderMapOnly(); };
+    });
+    const cancel = $("#arr-cancel");
+    if (cancel) cancel.onclick = () => { ui.suggestion = null; render(); };
+  };
+
+  tabs.conflicts = function (p, view) {
+    const rows = Object.values(view.ev.byPlate)
+      .filter((r) => isFinite(r.dep) && (!r.ok || r.cost > 1 || r.soft))
+      .sort((a, b) => a.dep - b.dep);
+    let h = `<h3>出車檢查（${replay ? "回放時間 " + PD.m2t(view.t) : "現在 " + PD.m2t(S.now)}）</h3>
+      ${view.overdue.size ? `<div class="card" style="color:${COLOR.badS}">應已出車但還在場內：${[...view.overdue].map(esc).join("、")}。
+        已出場的請點車輛按「出場」，或用上方「照時刻表推進」。</div>` : ""}
+      <div class="muted">依每台車的下一班出車時間，檢查會不會被擋。</div>
+      <div class="summary"><div class="${view.ev.conflicts ? "bad" : ""}">會被擋<b>${view.ev.conflicts}</b></div>
+      <div class="${view.ev.moves ? "bad" : ""}">需移車<b>${view.ev.moves}</b></div>
+      <div class="${view.ev.slow ? "warn" : ""}">斜出<b>${view.ev.slow}</b></div></div>`;
+    if (!rows.length) h += `<div class="card" style="color:${COLOR.okS}">目前沒有問題，所有車都能直出。</div>`;
+    else {
+      h += `<table><tr><th>出車</th><th>車號</th><th>車位</th><th>狀況</th></tr>${rows
+        .map((r) => {
+          const lv = !r.ok ? "bad" : r.cost > 1 ? "warn" : "warn";
+          const msg = !r.ok
+            ? `被 ${r.blockers.map((b) => b.plate).join("、")} 擋住，移車 ${r.blockers.length} 次`
+            : r.cost > 1 ? `要${r.via}` : "B 區滿，較慢";
+          return `<tr class="click ${ui.selected === r.plate ? "sel" : ""}" data-plate="${esc(r.plate)}"><td class="lv-${lv}"> ${PD.m2t(r.dep)}</td><td>${esc(r.plate)}</td><td>${r.slot}</td><td>${esc(msg)}</td></tr>`;
+        }).join("")}</table>`;
+    }
+    if (!replay) h += `<div class="row" style="margin-top:12px"><button id="cf-rearrange" class="primary">整場重排</button><span class="muted">依下一班出車時間重排，會列出要移動的車</span></div>`;
+    p.innerHTML = h;
+    p.querySelectorAll("[data-plate]").forEach((tr) => (tr.onclick = () => { if (!replay) { ui.selected = tr.dataset.plate; render(); } }));
+    const b = $("#cf-rearrange");
+    if (b) b.onclick = rearrange;
+  };
+
+  tabs.sim = function (p) {
+    let h = `<h3>模擬出車</h3>
+      <div class="muted">從目前的停車狀態和時間開始，依時刻表快轉到 24:00：車輛出車時檢查會不會被擋，回場時自動選建議車位。</div>
+      <div class="row"><button id="sim-run" class="primary">從 ${PD.m2t(S.now)} 模擬到 24:00</button>${sim ? `<button id="sim-apply">把模擬結束的停法套用到現況</button>` : ""}</div>`;
+    if (sim) {
+      const s = sim.sum;
+      h += `<div class="summary">
+        <div>出車<b>${s.departures}</b></div><div>回場<b>${s.arrivals}</b></div>
+        <div class="${s.conflicts ? "bad" : ""}">被擋<b>${s.conflicts}</b></div>
+        <div class="${s.moves ? "bad" : ""}">移車<b>${s.moves + s.washMoves}</b></div>
+        <div class="${s.slow ? "warn" : ""}">斜出<b>${s.slow}</b></div>
+        <div class="${s.overflow ? "bad" : ""}">沒車位<b>${s.overflow}</b></div></div>
+        <div class="card"><b>收班後（隔天早上出車）</b>：會被擋 ${sim.night.before.conflicts} 台、需移車 ${sim.night.before.moves} 次、斜出 ${sim.night.before.slow}
+          ${sim.night.occ ? `<br>→ 晚上整場重排（移動 ${sim.night.moved} 台）後：會被擋 ${sim.night.after.conflicts} 台、需移車 ${sim.night.after.moves} 次、斜出 ${sim.night.after.slow}
+          <div class="row"><button id="sim-night">套用收班後的重排結果</button></div>` : ""}</div>
+        <div class="muted">可洗車時段（至少 ${depot.washSlots.length} 台在外、30 分鐘以上）：${sim.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to)).join("、") || "無"}</div>
+        <div class="row"><label><input type="checkbox" id="sim-only" ${ui.simOnly ? "checked" : ""}> 只看有問題的</label><span class="muted">點一列可以回放當時的停車狀況</span></div>
+        <div class="scroll"><table><tr><th>時間</th><th>事件</th></tr>${sim.log
+          .map((e, i) => (ui.simOnly && e.lv === "ok" ? "" :
+            `<tr class="click ${replay && replay.idx === i ? "sel" : ""}" data-i="${i}"><td class="lv-${e.lv}"> ${PD.m2t(e.t)}</td><td>${esc(e.msg)}${e.reasons && e.lv !== "ok" ? `<div class="muted">${esc(e.reasons.join("；"))}</div>` : ""}</td></tr>`))
+          .join("")}</table></div>`;
+    }
+    p.innerHTML = h;
+    $("#sim-run").onclick = () => {
+      sim = PD.simulate(depot, S, S.now, 1440);
+      replay = null;
+      render();
+      toast(`模擬完成：被擋 ${sim.sum.conflicts} 次、移車 ${sim.sum.moves + sim.sum.washMoves} 次`);
+    };
+    const ap = $("#sim-apply");
+    if (ap) ap.onclick = () => {
+      pushUndo();
+      S.occ = Object.assign({}, sim.finalOcc);
+      S.now = 1439;
+      invalidate(); render();
+      toast("已套用模擬結束時的停法（時間 23:59）");
+    };
+    const nb = $("#sim-night");
+    if (nb) nb.onclick = () => {
+      pushUndo();
+      S.occ = Object.assign({}, sim.night.occ);
+      S.now = 1439;
+      invalidate(); render();
+      toast("已套用收班後的重排停法（時間 23:59），可以分享到 LINE 群");
+    };
+    const only = $("#sim-only");
+    if (only) only.onchange = (e) => { ui.simOnly = e.target.checked; render(); };
+    p.querySelectorAll("[data-i]").forEach((tr) => (tr.onclick = () => {
+      const i = +tr.dataset.i;
+      replay = { idx: i, entry: sim.log[i] };
+      ui.selected = null;
+      render();
+    }));
+  };
+
+  tabs.schedule = function (p) {
+    const plates = PD.platesOf(S.schedule);
+    const rows = S.schedule.slice().sort((a, b) => a.plate.localeCompare(b.plate) || a.out - b.out);
+    p.innerHTML = `<h3>出車時刻表</h3>
+      <div class="muted">${plates.length} 台車、${S.schedule.length} 班次。格式：車號,出車時間,回場時間,備註；回場空白代表連班不回站。</div>
+      <div class="row">
+        <button id="sc-import">匯入 CSV 檔</button>
+        <button id="sc-export">匯出 CSV</button>
+        <button id="sc-demo">產生範例資料</button>
+      </div>
+      <details><summary>從 Excel 貼上</summary>
+        <textarea id="sc-paste" rows="6" placeholder="車號	出車時間	回場時間	備註&#10;301	06:10	09:40"></textarea>
+        <div class="row"><button id="sc-apply" class="primary">取代時刻表</button><button id="sc-append">加到時刻表後面</button></div>
+      </details>
+      <div class="scroll" style="margin-top:8px"><table><tr><th>車號</th><th>出車</th><th>回場</th><th>備註</th><th>狀態</th></tr>${rows
+        .map((r) => {
+          const state = r.out <= S.now && (r.back == null || r.back > S.now) ? "出車中" : r.out > S.now ? "" : "已完成";
+          return `<tr><td>${esc(r.plate)}</td><td>${PD.m2t(r.out)}</td><td>${r.back == null ? "—" : PD.m2t(r.back)}</td><td>${esc(r.note || "")}</td><td class="muted">${state}</td></tr>`;
+        }).join("")}</table></div>`;
+    $("#sc-import").onclick = () => $("#file-csv").click();
+    $("#sc-export").onclick = () => download("時刻表.csv", "﻿" + PD.toCSV(S.schedule), "text/csv");
+    $("#sc-demo").onclick = () => {
+      S.schedule = PD.demoSchedule(Math.floor(Math.random() * 1e6));
+      invalidate(); render(); toast("已產生新的範例時刻表（場內停法未變，可按「整場重排」）");
+    };
+    const apply = (append) => {
+      const r = PD.parseCSV($("#sc-paste").value);
+      if (!r.rows.length) { toast("沒有讀到資料"); return; }
+      setSchedule(append ? S.schedule.concat(r.rows) : r.rows, r.errors);
+    };
+    $("#sc-apply").onclick = () => apply(false);
+    $("#sc-append").onclick = () => apply(true);
+  };
+
+  function setSchedule(rows, errors) {
+    S.schedule = rows;
+    invalidate(); render();
+    toast(`已匯入 ${rows.length} 班次${errors && errors.length ? `，${errors.length} 行有問題（見主控台）` : ""}`);
+    if (errors && errors.length) console.warn(errors.join("\n"));
+  }
+
+  tabs.wash = function (p) {
+    const inWash = depot.washSlots.filter((id) => S.occ[id]);
+    const wr = S.washRes;
+    p.innerHTML = `<h3>洗車區</h3>
+      <div class="card">目前狀態：<b>${S.washing ? "洗車中（不能停車）" : "可停車"}</b>
+        <div class="row"><button id="w-toggle" class="primary">${S.washing ? "洗車結束，開放停車" : "開始洗車"}</button></div></div>
+      ${inWash.length ? `<div class="card"><b>洗車區有 ${inWash.length} 台車</b>：${inWash.map((id) => `${esc(S.occ[id])}（${id}）`).join("、")}
+        <div class="row"><button id="w-clear">自動移到其他車位</button></div></div>` : ""}
+      <h3>預約洗車時段</h3>
+      <div class="muted">設定後，入庫建議只會把預約開始前會開走的車排進洗車區；模擬時會在開始時間移車。</div>
+      <div class="row"><input type="time" id="w-from" step="300" value="${wr ? PD.m2t(wr.from) : ""}"> 到
+        <input type="time" id="w-to" step="300" value="${wr ? PD.m2t(wr.to) : ""}">
+        <button id="w-set">設定</button><button id="w-unset" ${wr ? "" : "disabled"}>清除</button></div>
+      <h3>可以洗車的時段</h3>
+      <div class="muted">晚上全部回場時洗車區一定要停車。洗車要排在至少 ${depot.washSlots.length} 台車在外面的時段。</div>
+      <div class="row"><button id="w-calc">依時刻表計算</button></div>
+      <div id="w-result">${sim ? sim.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to)).join("、") || "無" : ""}</div>`;
+    $("#w-toggle").onclick = () => {
+      pushUndo();
+      S.washing = !S.washing;
+      invalidate(); render();
+      if (S.washing && depot.washSlots.some((id) => S.occ[id])) toast("洗車區還有車，請移走");
+    };
+    const c = $("#w-clear");
+    if (c) c.onclick = () => {
+      pushUndo();
+      const plates = depot.washSlots.filter((id) => S.occ[id]).map((id) => { const p = S.occ[id]; delete S.occ[id]; return p; });
+      const moved = [];
+      for (const plate of plates) {
+        const r = PD.suggest(depot, Object.assign({}, S, { washing: true }), plate, S.now);
+        if (r.list.length) { S.occ[r.list[0].slot] = plate; moved.push(`${plate}→${r.list[0].slot}`); }
+        else toast(`${plate} 沒有空位可移`);
+      }
+      invalidate(); render();
+      if (moved.length) toast("已移動：" + moved.join("、"));
+    };
+    $("#w-set").onclick = () => {
+      const f = PD.t2m($("#w-from").value), t = PD.t2m($("#w-to").value);
+      if (f == null || t == null || t <= f) { toast("請填寫正確的開始和結束時間"); return; }
+      S.washRes = { from: f, to: t }; invalidate(); render(); toast("已設定預約洗車");
+    };
+    $("#w-unset").onclick = () => { S.washRes = null; invalidate(); render(); };
+    $("#w-calc").onclick = () => {
+      sim = PD.simulate(depot, S, S.now, 1440);
+      render();
+    };
+  };
+
+  tabs.saves = function (p) {
+    const saves = getSaves();
+    const names = Object.keys(saves).sort();
+    p.innerHTML = `<h3>儲存規劃</h3>
+      <div class="muted">存下目前的停車配置、時刻表、場站設定，之後可以重複使用（例如平日版、假日版）。存在這台電腦的瀏覽器裡。</div>
+      <div class="row"><input id="sv-name" placeholder="名稱，例如：平日版" size="16"><button id="sv-save" class="primary">儲存</button></div>
+      ${names.length ? `<table><tr><th>名稱</th><th>儲存時間</th><th></th></tr>${names
+        .map((n) => `<tr><td>${esc(n)}</td><td class="muted">${esc(saves[n].savedAt || "")}</td><td>
+          <button data-load="${esc(n)}">載入</button> <button class="danger" data-del="${esc(n)}">刪除</button></td></tr>`).join("")}</table>` : `<div class="muted">還沒有存檔。</div>`}
+      <h3 style="margin-top:16px">檔案</h3>
+      <div class="muted">匯出成檔案可以備份，或給另一台電腦使用。</div>
+      <div class="row"><button id="sv-export">匯出目前規劃</button><button id="sv-import">匯入規劃檔</button></div>
+      <h3 style="margin-top:16px">重設</h3>
+      <div class="row"><button id="sv-reset" class="danger">清除現況，回到範例資料</button></div>`;
+    $("#sv-save").onclick = () => {
+      const n = $("#sv-name").value.trim();
+      if (!n) { toast("請輸入名稱"); return; }
+      const all = getSaves();
+      all[n] = Object.assign(PD.clone(S), { savedAt: new Date().toLocaleString("zh-TW") });
+      localStorage.setItem(SAVES, JSON.stringify(all));
+      render(); toast(`已儲存「${n}」`);
+    };
+    p.querySelectorAll("[data-load]").forEach((b) => (b.onclick = () => {
+      pushUndo();
+      applyState(getSaves()[b.dataset.load]);
+      toast(`已載入「${b.dataset.load}」`);
+    }));
+    p.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => {
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "確定刪除？"; return; }
+      const all = getSaves(); delete all[b.dataset.del];
+      localStorage.setItem(SAVES, JSON.stringify(all)); render();
+    }));
+    $("#sv-export").onclick = () => download(`停車規劃-${PD.m2t(S.now).replace(":", "")}.json`, JSON.stringify(S, null, 2), "application/json");
+    $("#sv-import").onclick = () => $("#file-json").click();
+    $("#sv-reset").onclick = (e) => {
+      const b = e.target;
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "確定清除？（存檔不受影響）"; return; }
+      pushUndo(); S = freshState(); invalidate(); ui.suggestion = null; ui.selected = null; render(); toast("已回到範例資料");
+    };
+  };
+
+  tabs.depot = function (p) {
+    p.innerHTML = `<h3>場站設定</h3>
+      <div class="muted">其他站點可以複製這份設定修改。主要欄位：
+        <ul style="margin:4px 0;padding-left:18px">
+          <li><code>kind: "row"</code> 一排獨立車位；<code>"lanes"</code> 多條前後堆疊的車道</li>
+          <li><code>frontRow.blockedBy</code> 哪個車位擋住哪幾條車道的前排</li>
+          <li><code>sideExit</code> 斜出：前排左右相鄰都空時可出，<code>cost</code> 為來回次數</li>
+          <li><code>blocks</code> 這區有車時擋住哪些區；<code>softBlockedBy</code> 哪區停滿時會變慢</li>
+          <li><code>type</code>：normal 一般、wash 洗車區、staging 出口待發</li>
+          <li><code>layout</code> 圖上的位置與大小</li>
+        </ul></div>
+      <textarea id="dp-json" rows="22">${esc(JSON.stringify(S.depotCfg, null, 2))}</textarea>
+      <div class="row"><button id="dp-apply" class="primary">套用</button><button id="dp-default">還原預設（總站）</button></div>`;
+    const apply = (cfg) => {
+      try {
+        const d = PD.buildDepot(cfg);
+        pushUndo();
+        S.depotCfg = cfg; depot = d;
+        for (const id of Object.keys(S.occ)) if (!d.slots[id]) delete S.occ[id];
+        invalidate(); render(); toast("已套用場站設定");
+      } catch (e) { toast("設定有誤：" + e.message); }
+    };
+    $("#dp-apply").onclick = () => {
+      let cfg;
+      try { cfg = JSON.parse($("#dp-json").value); } catch (e) { toast("JSON 格式錯誤：" + e.message); return; }
+      apply(cfg);
+    };
+    $("#dp-default").onclick = () => apply(PD.clone(PD.DEFAULT_DEPOT));
+  };
+
+  function getSaves() {
+    try { return JSON.parse(localStorage.getItem(SAVES) || "{}"); } catch (e) { return {}; }
+  }
+  function applyState(st) {
+    S = PD.clone(st);
+    delete S.savedAt;
+    depot = PD.buildDepot(S.depotCfg);
+    ui.suggestion = null; ui.selected = null;
+    invalidate(); render();
+  }
+  function download(name, text, type) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  /* ---------- 整場重排 ---------- */
+  function rearrange() {
+    const plates = [...inDepot()];
+    const dm = PD.depMapAt(S.schedule, plates, S.now);
+    const opts = { washing: S.washing, washRes: S.washRes, origin: Object.assign({}, S.occ) };
+    const before = PD.evaluate(depot, S.occ, dm);
+    const beforeCost = PD.totalCost(depot, S.occ, dm, opts);
+    const r = PD.rearrange(depot, plates, dm, opts);
+    if (r.unplaced.length || r.cost >= beforeCost || !r.moved.length) {
+      toast(r.unplaced.length ? `有 ${r.unplaced.length} 台排不進去，維持原狀` : "目前的停法已經是最好的，不用移動");
+      return;
+    }
+    const moved = r.moved;
+    pushUndo();
+    S.occ = r.occ;
+    invalidate();
+    ui.selected = null;
+    const after = PD.evaluate(depot, S.occ, dm);
+    render();
+    toast(`已重排：移動 ${moved.length} 台；需移車 ${before.moves}→${after.moves}、斜出 ${before.slow}→${after.slow}。不滿意可按「復原」`);
+  }
+
+  /* ---------- 分享 ---------- */
+  function shareText(view) {
+    const occ = view.occ, ev = view.ev;
+    const fmt = (id) => {
+      const p = occ[id];
+      if (!p) return `${id.replace(/^B\d-/, "")} 空`;
+      const r = ev.byPlate[p];
+      return `${id.replace(/^B\d-/, "")} ${p}(${r && isFinite(r.dep) ? PD.m2t(r.dep) : "—"})`;
+    };
+    const lines = [`【${depot.name} 停車配置】${PD.m2t(view.t)}${S.washing ? "（洗車中）" : ""}`];
+    for (const z of depot.cfg.zones) {
+      const ids = depot.zones[z.id];
+      if (z.kind === "lanes") {
+        for (let d = 1; d <= z.depth; d++) {
+          const row = ids.filter((id) => depot.slots[id].row === d);
+          lines.push(`${z.name}${d === 1 ? "前排" : d === 2 ? "後排" : "第" + d + "排"}：${row.map(fmt).join("、")}`);
+        }
+      } else lines.push(`${z.name}：${ids.map(fmt).join("、")}`);
+    }
+    const probs = Object.values(ev.byPlate).filter((r) => isFinite(r.dep) && (!r.ok || r.cost > 1)).sort((a, b) => a.dep - b.dep);
+    if (probs.length) {
+      lines.push("", "⚠ 需注意：");
+      for (const r of probs) {
+        lines.push(!r.ok
+          ? `・${PD.m2t(r.dep)} ${r.plate} 被 ${r.blockers.map((b) => b.plate).join("、")} 擋住（需移車 ${r.blockers.length} 次）`
+          : `・${PD.m2t(r.dep)} ${r.plate} 需斜出`);
+      }
+    } else lines.push("", "✅ 所有車都能直出");
+    return lines.join("\n");
+  }
+
+  function openShare() {
+    const view = currentView();
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("xmlns", NS);
+    svg.setAttribute("viewBox", "0 0 1000 520");
+    svg.setAttribute("width", "2000");
+    svg.setAttribute("height", "1040");
+    drawMap(svg, view, { plain: true, title: `${depot.name}　${PD.m2t(view.t)}` });
+    const data = new XMLSerializer().serializeToString(svg);
+    const img = new Image();
+    img.onload = () => {
+      const head = 90;
+      const cv = document.createElement("canvas");
+      cv.width = 2000; cv.height = 1040 + head;
+      const ctx = cv.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.fillStyle = "#111827";
+      ctx.font = "bold 44px 'Noto Sans TC','Microsoft JhengHei',sans-serif";
+      ctx.fillText(`${depot.name} 停車配置　${PD.m2t(view.t)}${S.washing ? "（洗車中）" : ""}`, 40, 60);
+      ctx.font = "30px 'Noto Sans TC','Microsoft JhengHei',sans-serif";
+      ctx.fillStyle = view.ev.conflicts ? "#dc2626" : "#16a34a";
+      ctx.textAlign = "right";
+      ctx.fillText(view.ev.conflicts ? `⚠ 會被擋 ${view.ev.conflicts} 台` : "✅ 全部可直出", 1960, 60);
+      ctx.drawImage(img, 0, head);
+      cv.toBlob((blob) => {
+        shareBlob = blob;
+        $("#share-img").src = URL.createObjectURL(blob);
+      });
+    };
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data);
+    $("#share-text").value = shareText(view);
+    $("#modal").hidden = false;
+  }
+  let shareBlob = null;
+
+  /* ---------- 主繪製 ---------- */
+  function renderMapOnly() {
+    drawMap($("#map"), currentView());
+  }
+  function render() {
+    save();
+    const view = currentView();
+    renderHeader(view);
+    drawMap($("#map"), view);
+    renderSelection(view);
+    document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === ui.tab));
+    tabs[ui.tab]($("#panel"), view);
+  }
+
+  /* ---------- 事件 ---------- */
+  function bind() {
+    $("#map").addEventListener("click", (e) => {
+      const g = e.target.closest(".slot");
+      if (g) onSlotClick(g.dataset.slot);
+    });
+    document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { ui.tab = b.dataset.tab; render(); }));
+    $("#now").onchange = (e) => {
+      const t = PD.t2m(e.target.value);
+      if (t != null) { S.now = t; invalidate(); render(); }
+    };
+    document.querySelectorAll("[data-step]").forEach((b) => (b.onclick = () => {
+      S.now = Math.max(0, Math.min(1439, S.now + +b.dataset.step));
+      invalidate(); render();
+    }));
+    $("#btn-advance").onclick = () => {
+      const to = Math.min(1439, S.now + 30);
+      if (to <= S.now) return;
+      const r = PD.simulate(depot, S, S.now + 1, to);
+      pushUndo();
+      S.occ = r.finalOcc;
+      S.now = to;
+      invalidate(); render();
+      const outs = r.log.filter((e) => e.type === "out").length, backs = r.log.filter((e) => e.type === "back").length;
+      const bad = r.log.filter((e) => e.lv === "bad").length;
+      toast(`推進到 ${PD.m2t(to)}：出車 ${outs} 台、回場 ${backs} 台${bad ? `，${bad} 件要注意（見「模擬出車」）` : ""}`);
+    };
+    $("#btn-rearrange").onclick = rearrange;
+    $("#btn-undo").onclick = () => {
+      const u = undoStack.pop();
+      if (!u) return;
+      Object.assign(S, JSON.parse(u));
+      invalidate(); render(); toast("已復原");
+    };
+    $("#btn-share").onclick = openShare;
+    $("#share-close").onclick = () => ($("#modal").hidden = true);
+    $("#modal").onclick = (e) => { if (e.target.id === "modal") $("#modal").hidden = true; };
+    $("#share-download").onclick = () => {
+      if (!shareBlob) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(shareBlob);
+      a.download = `停車配置-${PD.m2t(currentView().t).replace(":", "")}.png`;
+      a.click();
+    };
+    $("#share-copyimg").onclick = async () => {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": shareBlob })]);
+        toast("已複製圖片，可以直接貼到 LINE");
+      } catch (e) { toast("這個瀏覽器不能直接複製圖片，請改用「下載圖片」"); }
+    };
+    $("#share-copytext").onclick = async () => {
+      try { await navigator.clipboard.writeText($("#share-text").value); toast("已複製文字"); }
+      catch (e) { $("#share-text").select(); document.execCommand("copy"); toast("已複製文字"); }
+    };
+    $("#file-csv").onchange = (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      f.text().then((txt) => {
+        const r = PD.parseCSV(txt);
+        if (!r.rows.length) { toast("檔案裡沒有讀到班次"); return; }
+        setSchedule(r.rows, r.errors);
+      });
+      e.target.value = "";
+    };
+    $("#file-json").onchange = (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      f.text().then((txt) => {
+        try {
+          const st = JSON.parse(txt);
+          if (!st.depotCfg || !st.schedule || !st.occ) throw new Error("不是規劃檔");
+          pushUndo(); applyState(st); toast("已匯入規劃");
+        } catch (err) { toast("匯入失敗：" + err.message); }
+      });
+      e.target.value = "";
+    };
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (!$("#modal").hidden) $("#modal").hidden = true;
+        else { ui.selected = null; ui.moveMode = false; ui.suggestion = null; replay = null; render(); }
+      }
+    });
+  }
+
+  load();
+  bind();
+  render();
+})();

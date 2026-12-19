@@ -1,0 +1,136 @@
+/* 執行：node tests/engine.test.js */
+"use strict";
+const assert = require("assert");
+require("../js/depot.js");
+require("../js/engine.js");
+require("../js/demo.js");
+const PD = globalThis.PD;
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+  console.log("✓ " + name);
+}
+
+const depot = PD.buildDepot(PD.DEFAULT_DEPOT);
+const T = PD.t2m;
+
+test("場站共 36 個車位（34 + 出口待發 2）", () => {
+  assert.strictEqual(depot.order.length, 36);
+  assert.deepStrictEqual(depot.zones.E, ["E1", "E2"]);
+  assert.strictEqual(depot.zones.B.length, 24);
+});
+
+test("B 前排：直出看正前方 A，斜出看 B 前排左右相鄰，都要 E 區淨空", () => {
+  const p = depot.slots["B1-05"].exitPaths;
+  assert.deepStrictEqual(p[0], { clear: ["A2", "E1", "E2"], cost: 1, via: "直出" });
+  assert.deepStrictEqual(p[1], { clear: ["B1-04", "B1-06", "E1", "E2"], cost: 3, via: "斜出" });
+});
+
+test("B 後排：要同車道前排淨空", () => {
+  const p = depot.slots["B2-05"].exitPaths;
+  assert.deepStrictEqual(p[0].clear, ["B1-05", "A2", "E1", "E2"]);
+  assert.deepStrictEqual(p[1].clear, ["B1-05", "B1-04", "B1-06", "E1", "E2"]);
+});
+
+test("最邊的車道靠牆，不能斜出", () => {
+  assert.strictEqual(depot.slots["B1-01"].exitPaths.length, 1);
+  assert.strictEqual(depot.slots["B1-12"].exitPaths.length, 1);
+});
+
+test("A2 有車、左右空 → 斜出；左邊也有車 → 被 A2 擋", () => {
+  let s = PD.exitStatus(depot, { A2: "301" }, "B1-05");
+  assert.strictEqual(s.ok, true);
+  assert.strictEqual(s.via, "斜出");
+  s = PD.exitStatus(depot, { A2: "301", "B1-04": "302" }, "B1-05");
+  assert.strictEqual(s.ok, false);
+  assert.deepStrictEqual(s.blockers, ["A2"]);
+});
+
+test("E 區有車會擋住 B 區，不擋 A、C、D", () => {
+  assert.strictEqual(PD.exitStatus(depot, { E1: "301" }, "B1-03").ok, false);
+  assert.strictEqual(PD.exitStatus(depot, { E1: "301" }, "A1").ok, true);
+  assert.strictEqual(PD.exitStatus(depot, { E1: "301" }, "D1").ok, true);
+});
+
+test("B 區停滿 → C、D 軟阻擋（慢但不卡）", () => {
+  const occ = {};
+  depot.zones.B.forEach((id, i) => (occ[id] = "x" + i));
+  const s = PD.exitStatus(depot, occ, "C1");
+  assert.strictEqual(s.ok, true);
+  assert.strictEqual(s.soft, true);
+});
+
+test("衝突：後排比前排早出", () => {
+  const ev = PD.evaluate(depot, { "B1-03": "301", "B2-03": "302" }, { 301: T("08:00"), 302: T("07:00") });
+  assert.strictEqual(ev.conflicts, 1);
+  assert.strictEqual(ev.byPlate["302"].blockers[0].plate, "301");
+  const ok = PD.evaluate(depot, { "B1-03": "301", "B2-03": "302" }, { 301: T("07:00"), 302: T("08:00") });
+  assert.strictEqual(ok.conflicts, 0);
+});
+
+test("入庫建議：不會建議擋住早出車的位置", () => {
+  const occ = { "B2-03": "302" };
+  const dm = { 302: T("07:00") };
+  const list = PD.suggestCore(depot, occ, "303", T("09:00"), dm, {});
+  assert.notStrictEqual(list[0].slot, "B1-03");
+  const bad = list.find((x) => x.slot === "B1-03");
+  assert.ok(bad.reasons.some((r) => r.t.includes("會擋住 302")));
+});
+
+test("洗車中不建議洗車區", () => {
+  const list = PD.suggestCore(depot, {}, "301", T("07:00"), {}, { washing: true });
+  assert.ok(list.every((x) => depot.slots[x.slot].zoneType !== "wash"));
+});
+
+test("應已出車：出車時間過了還在場內，當作馬上要出車", () => {
+  const sc = [{ plate: "301", out: T("05:30"), back: T("09:00") }, { plate: "301", out: T("10:00"), back: T("12:00") }];
+  assert.strictEqual(PD.isOverdue(sc, "301", T("06:00")), true);
+  assert.strictEqual(PD.depMapAt(sc, ["301"], T("06:00"))["301"], T("06:00"));
+  assert.strictEqual(PD.isOverdue(sc, "301", T("09:30")), false);
+  assert.strictEqual(PD.depMapAt(sc, ["301"], T("09:30"))["301"], T("10:00"));
+});
+
+test("整場重排有給目前停法時，盡量少移車", () => {
+  const schedule = PD.demoSchedule(7);
+  const plates = PD.platesOf(schedule);
+  const dm = PD.depMapAt(schedule, plates, T("04:30"));
+  const good = PD.rearrange(depot, plates, dm, {}).occ;
+  const again = PD.rearrange(depot, plates, dm, { origin: good });
+  assert.strictEqual(again.moved.length, 0);
+});
+
+test("時間與 CSV", () => {
+  assert.strictEqual(T("6:30"), 390);
+  assert.strictEqual(T("0630"), 390);
+  assert.strictEqual(PD.m2t(1440 + 390), "翌06:30");
+  const r = PD.parseCSV("車號,出車時間,回場時間,備註\n301,06:10,09:40,\n301\t10:30\t\t連班\n302,xx,,");
+  assert.strictEqual(r.rows.length, 2);
+  assert.strictEqual(r.rows[1].back, null);
+  assert.strictEqual(r.errors.length, 1);
+  const back = PD.parseCSV(PD.toCSV(r.rows));
+  assert.deepStrictEqual(back.rows, r.rows);
+});
+
+test("範例資料：晚上 36 台全部排進去", () => {
+  const schedule = PD.demoSchedule(7);
+  const plates = PD.platesOf(schedule);
+  assert.strictEqual(plates.length, 36);
+  const dm = PD.depMapAt(schedule, plates, T("04:30"));
+  const r = PD.rearrange(depot, plates, dm, {});
+  assert.strictEqual(r.unplaced.length, 0);
+  assert.strictEqual(Object.keys(r.occ).length, 36);
+  const ev = PD.evaluate(depot, r.occ, dm);
+  console.log(`   班次 ${schedule.length}，整場重排後：衝突 ${ev.conflicts}、移車 ${ev.moves}、斜出 ${ev.slow}、軟阻擋 ${ev.soft}`);
+  assert.strictEqual(ev.conflicts, 0);
+
+  const sim = PD.simulate(depot, { occ: r.occ, schedule, washing: false, washRes: null }, T("04:30"));
+  const s = sim.sum;
+  console.log(`   模擬一天：出車 ${s.departures}、回場 ${s.arrivals}、衝突 ${s.conflicts}、移車 ${s.moves}、斜出 ${s.slow}、無位 ${s.overflow}`);
+  console.log(`   可洗車時段：${sim.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to)).join("、") || "無"}`);
+  assert.strictEqual(s.overflow, 0);
+  assert.strictEqual(Object.keys(sim.finalOcc).length, 36);
+});
+
+console.log(`\n全部 ${passed} 項通過`);
