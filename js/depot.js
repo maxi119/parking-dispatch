@@ -9,6 +9,8 @@
   PD.DEFAULT_DEPOT = {
     id: "main",
     name: "總站",
+    version: 2, // 預設配置有改時加 1，舊存檔開啟時會自動更新成新配置
+
     softFullRatio: 0.9, // 區塊占用率達此比例視為「停滿」，造成軟阻擋
     entrance: { x: 8, y: 228, label: "出入口" },
     zones: [
@@ -33,7 +35,7 @@
       {
         id: "C", name: "C 區", type: "normal", kind: "row", depth: 3,
         slots: ["C1", "C2"], softBlockedBy: ["B"],
-        layout: { x: 742, y: 20, w: 40, h: 84, dir: "down", gap: 6 },
+        layout: { x: 730, y: 30, w: 40, h: 120, dir: "right", gap: 6 }, // 左右並排
       },
       {
         id: "D", name: "D 洗車區", type: "wash", kind: "row", depth: 3,

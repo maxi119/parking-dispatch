@@ -42,11 +42,21 @@
       const raw = localStorage.getItem(KEY);
       if (raw) {
         S = JSON.parse(raw);
+        upgradeDepot(S);
         depot = PD.buildDepot(S.depotCfg);
         return;
       }
     } catch (e) { console.warn(e); }
     S = freshState();
+  }
+  /* 總站的預設配置更新時，舊存檔換成新配置（車位編號不變，停車狀態保留） */
+  function upgradeDepot(st) {
+    const cfg = st.depotCfg, def = PD.DEFAULT_DEPOT;
+    if (cfg && cfg.id === def.id && (cfg.version || 1) < def.version) {
+      st.depotCfg = PD.clone(def);
+      return true;
+    }
+    return false;
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { console.warn(e); }
@@ -609,6 +619,7 @@
   function applyState(st) {
     S = PD.clone(st);
     delete S.savedAt;
+    upgradeDepot(S);
     depot = PD.buildDepot(S.depotCfg);
     ui.suggestion = null; ui.selected = null;
     invalidate(); render();
