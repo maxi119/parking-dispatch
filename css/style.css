@@ -138,3 +138,5 @@ table.sched tr.editing td { background: #e0f2fe; }
 .hint-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; padding: 4px 2px; }
 .inv-card { border-color: #0ea5e9; box-shadow: 0 0 0 2px #bae6fd; }
 #map .slot { touch-action: none; }
+.now-day { color: #b45309; font-weight: 700; }
+.now-day[hidden] { display: none; }

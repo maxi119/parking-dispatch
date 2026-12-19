@@ -29,6 +29,16 @@
   PD.tripsOf = (schedule, plate) =>
     schedule.filter((r) => r.plate === plate && r.out != null && !r.off).sort((a, b) => a.out - b.out);
 
+  /* 一天的結束：24:00，或最晚回場（半夜才回場的車）時間 */
+  PD.dayEnd = (schedule) => Math.max(1440, ...schedule.filter((r) => !r.off && r.back != null).map((r) => r.back));
+  /* 一天的開始：第一班出車前 30 分（不早於 00:00，取 5 分整） */
+  PD.dayStart = function (schedule, exclude) {
+    const ex = new Set(exclude || []);
+    const outs = schedule.filter((r) => !r.off && r.out != null && !ex.has(r.plate)).map((r) => r.out);
+    const first = outs.length ? Math.min(...outs) : PD.t2m("05:00");
+    return Math.max(0, Math.floor((first - 30) / 5) * 5);
+  };
+
   /* 兩個班次時間重疊（回場空白＝連班不回站，視為到當天結束） */
   const tripEnd = (r) => (r.back != null ? r.back : 1440);
   PD.tripsOverlap = (a, b) => a.out < tripEnd(b) && b.out < tripEnd(a);
@@ -124,7 +134,8 @@
       const plate = get("plate");
       if (!plate) return;
       const out = PD.t2m(get("out"));
-      const back = PD.t2m(get("back"));
+      let back = PD.t2m(get("back"));
+      if (back != null && out != null && back <= out) back += 1440; // 回場早於出車＝隔天（半夜）回場
       if (out == null) {
         if (!seenData && errors.length === 0 && rows.length === 0) return; // 無法辨識的標題列
         errors.push(`第 ${i + 1} 行：出車時間「${get("out")}」看不懂`);
@@ -345,9 +356,7 @@
     opts = opts || {};
     const ex = new Set(opts.exclude || []);
     const plates = PD.platesOf(schedule).filter((p) => !ex.has(p));
-    const outs = schedule.filter((r) => !r.off && !ex.has(r.plate)).map((r) => r.out).filter((x) => x != null);
-    const first = outs.length ? Math.min(...outs) : PD.t2m("05:00");
-    const t = Math.max(0, Math.floor((first - 30) / 5) * 5);
+    const t = PD.dayStart(schedule, opts.exclude);
     const dm = {};
     for (const p of plates) dm[p] = PD.nextDep(schedule, p, t);
     const r = PD.rearrange(depot, plates, dm, { washing: false, washRes: opts.washRes || null });
@@ -356,7 +365,7 @@
 
   /* ---------- 模擬：依時刻表快轉 ---------- */
   PD.simulate = function (depot, st, t0, tEnd) {
-    tEnd = tEnd != null ? tEnd : 1440;
+    tEnd = tEnd != null ? tEnd : PD.dayEnd(st.schedule);
     const occ = Object.assign({}, st.occ);
     let washing = !!st.washing;
     const events = [];
@@ -474,6 +483,6 @@
       moved: re.unplaced.length ? 0 : re.moved.length,
     };
 
-    return { t0, startOcc: Object.assign({}, st.occ), log, sum, washWindows, finalOcc: occ, night: night2 };
+    return { t0, tEnd, startOcc: Object.assign({}, st.occ), log, sum, washWindows, finalOcc: occ, night: night2 };
   };
 })(typeof window !== "undefined" ? window : globalThis);

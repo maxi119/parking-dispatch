@@ -245,6 +245,7 @@
   function renderHeader(view) {
     $("#depot-name").textContent = depot.name;
     $("#now").value = PD.m2t(S.now % 1440);
+    $("#now-day").hidden = S.now < 1440;
     const total = depot.order.length;
     const used = Object.values(S.occ).filter(Boolean).length;
     const ev = view.ev;
@@ -542,7 +543,7 @@
     p.innerHTML = h;
     $("#sim-run").onclick = () => {
       stopPlay();
-      sim = PD.simulate(depot, S, S.now, 1440);
+      sim = PD.simulate(depot, S, S.now);
       replay = null;
       render();
       toast(`模擬完成，可用地圖上方的時間軸播放：被擋 ${sim.sum.conflicts} 次、移車 ${sim.sum.moves + sim.sum.washMoves} 次`);
@@ -551,17 +552,17 @@
     if (ap) ap.onclick = () => {
       pushUndo();
       S.occ = Object.assign({}, sim.finalOcc);
-      S.now = 1439;
+      S.now = sim.tEnd;
       invalidate(); render();
-      toast("已套用模擬結束時的停法（時間 23:59）");
+      toast(`已套用模擬結束時的停法（時間 ${PD.m2t(sim.tEnd)}）`);
     };
     const nb = $("#sim-night");
     if (nb) nb.onclick = () => {
       pushUndo();
       S.occ = Object.assign({}, sim.night.occ);
-      S.now = 1439;
+      S.now = sim.tEnd;
       invalidate(); render();
-      toast("已套用收班後的重排停法（時間 23:59），可以分享到 LINE 群");
+      toast(`已套用收班後的重排停法（時間 ${PD.m2t(sim.tEnd)}），可以分享到 LINE 群`);
     };
     const only = $("#sim-only");
     if (only) only.onchange = (e) => { ui.simOnly = e.target.checked; render(); };
@@ -602,7 +603,15 @@
         <div class="row"><button id="ed-save" class="primary">儲存</button>${isNew ? "" : `<button id="ed-del" class="danger">刪除這班</button>`}<button id="ed-cancel">取消</button></div>
         <datalist id="plates-all">${allPlates().map((x) => `<option value="${esc(x)}">`).join("")}</datalist></div>`;
     }
-    p.innerHTML = `<h3>出車時刻表</h3>
+    const saves = getSaves();
+    const saveNames = Object.keys(saves).filter((n) => saves[n].schedule && saves[n].schedule.length).sort();
+    const ndBox = ui.newDay ? `<div class="card hl"><b>開始新的一天</b>
+      <div class="row"><label>時刻表 <select id="nd-src"><option value="">沿用目前的時刻表（含今天的修改）</option>${saveNames
+        .map((n) => `<option value="${esc(n)}">存檔：${esc(n)}（${saves[n].schedule.length} 班）</option>`).join("")}</select></label></div>
+      <label><input type="checkbox" id="nd-wash" ${S.washRes ? "checked" : "disabled"}> 清除今天的預約洗車</label>
+      <div class="muted">停車位置不變，時間會設在新時刻表第一班出車前。送廠、維修中的車維持原狀態。平日版、假日版可以先在「存檔」分頁存好。</div>
+      <div class="row"><button id="nd-go" class="primary">開始</button><button id="nd-cancel">取消</button></div></div>` : "";
+    p.innerHTML = `${ndBox}<h3>出車時刻表</h3>
       <div class="muted">${plates.length} 台車、${S.schedule.length} 班次。格式：車號,出車時間,回場時間,路線,備註；回場空白代表連班不回站。有標題列時依標題對欄位，順序可以不同。</div>
       ${ui.offerGen ? `<div class="card hl"><b>時刻表已更新。</b>要依新時刻表重新產生停車配置嗎？會清空場內，把時刻表上的 ${plates.length} 台車全部排進車位（收班後全部回場的狀態）。
         <div class="row"><button id="sc-gen2" class="primary">產生停車配置</button><button id="sc-nogen">先不用</button></div></div>` : ""}
@@ -662,6 +671,10 @@
     };
     $("#sc-gen").onclick = generateLayout;
     $("#sc-add").onclick = () => { ui.editRow = "new"; render(); };
+    if (ui.newDay) {
+      $("#nd-cancel").onclick = () => { ui.newDay = false; render(); };
+      $("#nd-go").onclick = () => startNewDay($("#nd-src").value, $("#nd-wash").checked);
+    }
     p.querySelectorAll("[data-ed]").forEach((tr) => (tr.onclick = () => { ui.editRow = +tr.dataset.ed; render(); }));
     if (ui.editRow != null) {
       $("#ed-cancel").onclick = () => { ui.editRow = null; render(); };
@@ -741,6 +754,43 @@
       ui.routeEdit = true; render();
     };
   };
+
+  /* ---------- 換日、只載入存檔的時刻表 ---------- */
+  function scheduleFromSave(name) {
+    const sv = getSaves()[name];
+    if (!sv || !sv.schedule) return null;
+    for (const r of sv.routes || []) if (!S.routes.some((x) => x.name === r.name)) S.routes.push(PD.clone(r));
+    return PD.clone(sv.schedule).map((r) => { const n = Object.assign({}, r); delete n.off; delete n.from; return n; });
+  }
+  function startNewDay(src, clearWash) {
+    const rows = src ? scheduleFromSave(src) : S.schedule;
+    if (!rows || !rows.length) { toast("這份時刻表是空的"); return; }
+    pushUndo();
+    S.schedule = rows;
+    ensureRoutes();
+    const shop = Object.keys(S.vehicles).filter((p) => vehStatus(p) === "shop");
+    S.now = PD.dayStart(S.schedule, shop);
+    if (clearWash) S.washRes = null;
+    ui.newDay = false; ui.editRow = null; ui.selected = null; ui.suggestion = null;
+    invalidate(); render();
+    const inside = inDepot();
+    const outside = PD.platesOf(S.schedule).filter((p) => !inside.has(p) && !shop.includes(p));
+    const ev = currentView().ev;
+    const msg = [`新的一天：${src ? `「${src}」` : "沿用目前的"}時刻表 ${S.schedule.length} 班，時間 ${PD.m2t(S.now)}`];
+    if (outside.length) msg.push(`還沒回場 ${outside.length} 台：${outside.join("、")}`);
+    msg.push(ev.conflicts ? `早上會被擋 ${ev.conflicts} 台，建議按「整場重排」` : "早上出車都不會被擋");
+    toast(msg.join("；"));
+  }
+  function loadScheduleOnly(name) {
+    const rows = scheduleFromSave(name);
+    if (!rows) { toast("這個存檔沒有時刻表"); return; }
+    pushUndo();
+    S.schedule = rows;
+    ensureRoutes();
+    ui.editRow = null;
+    invalidate(); render();
+    toast(`已載入「${name}」的時刻表（${rows.length} 班），停車位置不變`);
+  }
 
   /* ---------- 時刻表單筆編輯 ---------- */
   function saveRow(idx) {
@@ -882,7 +932,7 @@
     };
     $("#w-unset").onclick = () => { S.washRes = null; invalidate(); render(); };
     $("#w-calc").onclick = () => {
-      sim = PD.simulate(depot, S, S.now, 1440);
+      sim = PD.simulate(depot, S, S.now);
       render();
     };
   };
@@ -895,7 +945,8 @@
       <div class="row"><input id="sv-name" placeholder="名稱，例如：平日版" size="16"><button id="sv-save" class="primary">儲存</button></div>
       ${names.length ? `<table><tr><th>名稱</th><th>儲存時間</th><th></th></tr>${names
         .map((n) => `<tr><td>${esc(n)}</td><td class="muted">${esc(saves[n].savedAt || "")}</td><td>
-          <button data-load="${esc(n)}">載入</button> <button class="danger" data-del="${esc(n)}">刪除</button></td></tr>`).join("")}</table>` : `<div class="muted">還沒有存檔。</div>`}
+          <button data-load="${esc(n)}" title="時刻表、停車位置、場站設定全部換成存檔">全部載入</button>
+          <button data-sched="${esc(n)}" title="只換時刻表，停車位置不變">只載入時刻表</button> <button class="danger" data-del="${esc(n)}">刪除</button></td></tr>`).join("")}</table>` : `<div class="muted">還沒有存檔。</div>`}
       <h3 style="margin-top:16px">檔案</h3>
       <div class="muted">匯出成檔案可以備份，或給另一台電腦使用。</div>
       <div class="row"><button id="sv-export">匯出目前規劃</button><button id="sv-import">匯入規劃檔</button></div>
@@ -914,6 +965,7 @@
       applyState(getSaves()[b.dataset.load]);
       toast(`已載入「${b.dataset.load}」`);
     }));
+    p.querySelectorAll("[data-sched]").forEach((b) => (b.onclick = () => loadScheduleOnly(b.dataset.sched)));
     p.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => {
       if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "確定刪除？"; return; }
       const all = getSaves(); delete all[b.dataset.del];
@@ -1200,7 +1252,7 @@
     bar.hidden = false;
     const n = sim.log.length, idx = replay ? replay.idx : -1;
     const e = replay ? replay.entry : null;
-    const t0 = sim.t0, t1 = 1440, total = depot.order.length;
+    const t0 = sim.t0, t1 = sim.tEnd, total = depot.order.length;
     const X = (t) => 10 + ((t - t0) / (t1 - t0)) * 980;
     const Y = (c) => 40 - (c / total) * 34;
 
@@ -1349,11 +1401,11 @@
       if (t != null) { S.now = t; invalidate(); render(); }
     };
     document.querySelectorAll("[data-step]").forEach((b) => (b.onclick = () => {
-      S.now = Math.max(0, Math.min(1439, S.now + +b.dataset.step));
+      S.now = Math.max(0, Math.min(PD.dayEnd(S.schedule), S.now + +b.dataset.step));
       invalidate(); render();
     }));
     $("#btn-advance").onclick = () => {
-      const to = Math.min(1439, S.now + 30);
+      const to = Math.min(PD.dayEnd(S.schedule), S.now + 30);
       if (to <= S.now) return;
       const r = PD.simulate(depot, S, S.now + 1, to);
       pushUndo();
@@ -1365,6 +1417,7 @@
       toast(`推進到 ${PD.m2t(to)}：出車 ${outs} 台、回場 ${backs} 台${bad ? `，${bad} 件要注意（見「模擬出車」）` : ""}`);
     };
     $("#btn-rearrange").onclick = rearrange;
+    $("#btn-newday").onclick = () => { ui.tab = "schedule"; ui.newDay = true; ui.editRow = null; render(); };
     $("#btn-undo").onclick = () => {
       const u = undoStack.pop();
       if (!u) return;
