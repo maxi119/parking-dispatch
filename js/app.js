@@ -23,7 +23,9 @@
   const ui = { tab: "arrive", selected: null, moveMode: false, suggestion: null, hoverSlot: null, arrPlate: "", arrTime: null };
   let undoStack = [];
   let sim = null;
-  let replay = null; // { idx, entry }
+  let replay = null; // { idx, entry, after }：after = 顯示事件「之後」的狀態（出車的車已離開）
+  let anim = null;   // 動畫中的車：{ hideSlot, path, plate, lv, p }
+  const play = { on: false, speed: 2, raf: 0, timer: 0 };
 
   /* ---------- 狀態 ---------- */
   function freshState() {
@@ -65,7 +67,7 @@
     undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing }));
     if (undoStack.length > 30) undoStack.shift();
   }
-  function invalidate() { sim = null; replay = null; }
+  function invalidate() { stopPlay(); sim = null; replay = null; }
 
   const slotOf = (plate) => Object.keys(S.occ).find((id) => S.occ[id] === plate);
   const inDepot = () => new Set(Object.values(S.occ).filter(Boolean));
@@ -77,7 +79,11 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
   function currentView() {
-    const occ = replay ? replay.entry.snap : S.occ;
+    let occ = replay ? replay.entry.snap : S.occ;
+    if (replay && replay.after && replay.entry.type === "out" && replay.entry.slot) {
+      occ = Object.assign({}, occ);
+      delete occ[replay.entry.slot];
+    }
     const t = replay ? replay.entry.t : S.now;
     const plates = Object.values(occ).filter(Boolean);
     const dm = PD.depMapAt(S.schedule, plates, t);
@@ -145,9 +151,10 @@
     const hl = new Set(!opts.plain && replay && replay.entry.hl ? replay.entry.hl : []);
     const replaySlot = !opts.plain && replay ? replay.entry.slot : null;
 
+    const hide = !opts.plain && anim ? anim.hideSlot : null;
     for (const id of depot.order) {
       const s = depot.slots[id];
-      const plate = view.occ[id];
+      const plate = id === hide ? null : view.occ[id];
       const r = plate ? view.ev.byPlate[plate] : null;
       const [fill, stroke, dash] = slotStyle(s, plate, r, view);
       const g = el("g", { class: "slot", "data-slot": id }, svg);
@@ -201,6 +208,7 @@
         }, svg);
       }
     }
+    if (!opts.plain && anim) drawMovingCar(svg, anim, font);
     if (opts.title) {
       el("text", { x: 990, y: 508, "text-anchor": "end", "font-size": 12, fill: COLOR.muted, "font-family": font }, svg, opts.title);
     }
@@ -222,12 +230,7 @@
       (S.washing ? `<span class="warn">洗車中</span>` : "");
     $("#btn-undo").disabled = !undoStack.length;
 
-    const bar = $("#replay-bar");
-    if (replay) {
-      bar.hidden = false;
-      bar.innerHTML = `<span>回放中：<b>${PD.m2t(replay.entry.t)}</b>　${esc(replay.entry.msg)}</span><button id="replay-exit">返回現況</button>`;
-      $("#replay-exit").onclick = () => { replay = null; render(); };
-    } else bar.hidden = true;
+    renderTimeline();
   }
 
   /* ---------- 選取的車 ---------- */
@@ -414,7 +417,7 @@
           ${sim.night.occ ? `<br>→ 晚上整場重排（移動 ${sim.night.moved} 台）後：會被擋 ${sim.night.after.conflicts} 台、需移車 ${sim.night.after.moves} 次、斜出 ${sim.night.after.slow}
           <div class="row"><button id="sim-night">套用收班後的重排結果</button></div>` : ""}</div>
         <div class="muted">可洗車時段（至少 ${depot.washSlots.length} 台在外、30 分鐘以上）：${sim.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to)).join("、") || "無"}</div>
-        <div class="row"><label><input type="checkbox" id="sim-only" ${ui.simOnly ? "checked" : ""}> 只看有問題的</label><span class="muted">點一列可以回放當時的停車狀況</span></div>
+        <div class="row"><label><input type="checkbox" id="sim-only" ${ui.simOnly ? "checked" : ""}> 只看有問題的</label><span class="muted">點一列可以回放當時的停車狀況；勾選時，播放也只停在有問題的事件</span></div>
         <div class="scroll"><table><tr><th>時間</th><th>事件</th></tr>${sim.log
           .map((e, i) => (ui.simOnly && e.lv === "ok" ? "" :
             `<tr class="click ${replay && replay.idx === i ? "sel" : ""}" data-i="${i}"><td class="lv-${e.lv}"> ${PD.m2t(e.t)}</td><td>${esc(e.msg)}${e.reasons && e.lv !== "ok" ? `<div class="muted">${esc(e.reasons.join("；"))}</div>` : ""}</td></tr>`))
@@ -422,10 +425,11 @@
     }
     p.innerHTML = h;
     $("#sim-run").onclick = () => {
+      stopPlay();
       sim = PD.simulate(depot, S, S.now, 1440);
       replay = null;
       render();
-      toast(`模擬完成：被擋 ${sim.sum.conflicts} 次、移車 ${sim.sum.moves + sim.sum.washMoves} 次`);
+      toast(`模擬完成，可用地圖上方的時間軸播放：被擋 ${sim.sum.conflicts} 次、移車 ${sim.sum.moves + sim.sum.washMoves} 次`);
     };
     const ap = $("#sim-apply");
     if (ap) ap.onclick = () => {
@@ -446,10 +450,8 @@
     const only = $("#sim-only");
     if (only) only.onchange = (e) => { ui.simOnly = e.target.checked; render(); };
     p.querySelectorAll("[data-i]").forEach((tr) => (tr.onclick = () => {
-      const i = +tr.dataset.i;
-      replay = { idx: i, entry: sim.log[i] };
-      ui.selected = null;
-      render();
+      stopPlay();
+      showStep(+tr.dataset.i);
     }));
   };
 
@@ -721,6 +723,179 @@
   }
   let shareBlob = null;
 
+  /* ---------- 時間軸與動畫 ---------- */
+  function slotCenter(id) {
+    const s = depot.slots[id];
+    return { x: s.x + s.w / 2, y: s.y + s.h / 2 };
+  }
+  function aislePoint(id) {
+    const ent = depot.cfg.entrance || { x: 8, y: 228 };
+    const c = slotCenter(id);
+    return { x: Math.max(40, Math.min(820, c.x)), y: ent.y };
+  }
+  function exitPoint() {
+    const ent = depot.cfg.entrance || { x: 8, y: 228 };
+    return { x: ent.x + 4, y: ent.y };
+  }
+  /* 沿通道走的路線：車位 → 通道 → 出入口（回場反過來；移車是車位 → 通道 → 車位） */
+  function routeOf(e) {
+    if (!e.slot || !depot.slots[e.slot]) return null;
+    if (e.type === "out") return [slotCenter(e.slot), aislePoint(e.slot), exitPoint()];
+    if (e.type === "back") return [exitPoint(), aislePoint(e.slot), slotCenter(e.slot)];
+    if (e.type === "move" && e.from && depot.slots[e.from]) return [slotCenter(e.from), aislePoint(e.from), aislePoint(e.slot), slotCenter(e.slot)];
+    return null;
+  }
+  function pointOn(path, p) {
+    const seg = [];
+    let total = 0;
+    for (let i = 1; i < path.length; i++) {
+      const d = Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+      seg.push(d); total += d;
+    }
+    let dist = total * p;
+    for (let i = 0; i < seg.length; i++) {
+      if (dist <= seg[i] || i === seg.length - 1) {
+        const k = seg[i] ? Math.min(1, dist / seg[i]) : 1;
+        const a = path[i], b = path[i + 1];
+        return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+      }
+      dist -= seg[i];
+    }
+    return path[path.length - 1];
+  }
+  function drawMovingCar(svg, a, font) {
+    const ease = a.p < 0.5 ? 2 * a.p * a.p : 1 - Math.pow(-2 * a.p + 2, 2) / 2;
+    const pt = pointOn(a.path, ease);
+    const fill = a.lv === "bad" ? COLOR.bad : a.lv === "warn" ? COLOR.slow : COLOR.ok;
+    const stroke = a.lv === "bad" ? COLOR.badS : a.lv === "warn" ? COLOR.slowS : COLOR.okS;
+    el("polyline", { points: a.path.map((q) => `${q.x},${q.y}`).join(" "), fill: "none", stroke: COLOR.sel, "stroke-width": 2, "stroke-dasharray": "3 5", opacity: 0.6 }, svg);
+    const g = el("g", {}, svg);
+    el("rect", { x: pt.x - 22, y: pt.y - 12, width: 44, height: 24, rx: 6, fill, stroke, "stroke-width": 2.5 }, g);
+    el("text", { x: pt.x, y: pt.y + 4.5, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: COLOR.text, "font-family": font }, g, a.plate);
+  }
+
+  function stopPlay() {
+    play.on = false;
+    cancelAnimationFrame(play.raf);
+    clearTimeout(play.timer);
+    if (anim) { anim = null; if (replay) replay.after = true; }
+  }
+  function showStep(i) {
+    if (!sim || !sim.log.length) return;
+    i = Math.max(0, Math.min(sim.log.length - 1, i));
+    replay = { idx: i, entry: sim.log[i], after: false };
+    ui.selected = null;
+    render();
+  }
+  function nextIndex(from) {
+    for (let i = from + 1; i < sim.log.length; i++) if (!(ui.simOnly && sim.log[i].lv === "ok")) return i;
+    return -1;
+  }
+  /* 播放一步：有路線的事件畫出車輛移動，結束後接下一步 */
+  function animateStep(i) {
+    if (!sim) return;
+    const e = sim.log[i];
+    replay = { idx: i, entry: e, after: false };
+    ui.selected = null;
+    const path = routeOf(e);
+    const done = () => {
+      anim = null;
+      replay.after = true;
+      render();
+      if (!play.on) return;
+      const n = nextIndex(i);
+      if (n < 0) { play.on = false; render(); toast("播放完畢"); return; }
+      play.timer = setTimeout(() => animateStep(n), 120 / play.speed);
+    };
+    if (!path) {
+      render();
+      play.timer = setTimeout(done, 500 / play.speed);
+      return;
+    }
+    anim = { hideSlot: e.slot, path, plate: e.plate, lv: e.lv, p: 0 };
+    render();
+    const dur = 1000 / play.speed, start = performance.now();
+    const frame = (now) => {
+      if (!anim) return;
+      anim.p = Math.min(1, (now - start) / dur);
+      renderMapOnly();
+      if (anim.p < 1) play.raf = requestAnimationFrame(frame);
+      else done();
+    };
+    play.raf = requestAnimationFrame(frame);
+  }
+
+  function renderTimeline() {
+    const bar = $("#replay-bar");
+    if (!sim || !sim.log.length) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const n = sim.log.length, idx = replay ? replay.idx : -1;
+    const e = replay ? replay.entry : null;
+    const t0 = sim.t0, t1 = 1440, total = depot.order.length;
+    const X = (t) => 10 + ((t - t0) / (t1 - t0)) * 980;
+    const Y = (c) => 40 - (c / total) * 34;
+
+    /* 場內車數的階梯線 */
+    let c = Object.keys(sim.startOcc).length;
+    let d = `M ${X(t0)} ${Y(c)}`;
+    for (const x of sim.log) {
+      const after = Object.keys(x.snap).length - (x.type === "out" ? 1 : 0);
+      if (after !== c) { d += ` H ${X(x.t)} V ${Y(after)}`; c = after; }
+    }
+    d += ` H ${X(t1)}`;
+    let ticks = "";
+    for (let h = Math.ceil(t0 / 120) * 2; h * 60 <= t1; h += 2) {
+      const x = X(h * 60);
+      ticks += `<line x1="${x}" y1="4" x2="${x}" y2="40" stroke="#e2e8f0"/><text x="${x}" y="51" font-size="10" fill="#64748b" text-anchor="middle">${String(h).padStart(2, "0")}:00</text>`;
+    }
+    const marks = sim.log.map((x) => x.lv === "ok" ? "" :
+      `<circle cx="${X(x.t)}" cy="4" r="3" fill="${x.lv === "bad" ? COLOR.badS : COLOR.slowS}"/>`).join("");
+    const cur = e ? `<line x1="${X(e.t)}" y1="0" x2="${X(e.t)}" y2="42" stroke="${COLOR.sel}" stroke-width="2.5"/>` : "";
+
+    bar.innerHTML = `
+      <div class="tl-row">
+        <button id="tl-prev" title="上一步">⏮</button>
+        <button id="tl-play" class="primary">${play.on ? "⏸ 暫停" : "▶ 播放"}</button>
+        <button id="tl-next" title="下一步（含動畫）">⏭</button>
+        <select id="tl-speed" title="播放速度">${[1, 2, 4, 8].map((v) => `<option value="${v}" ${play.speed === v ? "selected" : ""}>${v} 倍速</option>`).join("")}</select>
+        <b class="tl-time">${e ? PD.m2t(e.t) : PD.m2t(t0)}</b>
+        <span class="tl-msg lv-${e ? e.lv : "ok"}">${e ? esc(e.msg) : `模擬從 ${PD.m2t(t0)} 開始，按「播放」看整天的變化`}</span>
+        ${replay ? `<button id="tl-exit">返回現況</button>` : ""}
+      </div>
+      <svg id="tl-chart" viewBox="0 0 1000 54" aria-label="場內車數時間軸">
+        <text x="0" y="51" font-size="9" fill="#64748b">場內車數</text>
+        ${ticks}
+        <path d="${d}" fill="none" stroke="#0f766e" stroke-width="2"/>
+        ${marks}${cur}
+      </svg>
+      <input type="range" id="tl-range" min="0" max="${n - 1}" value="${Math.max(0, idx)}">`;
+
+    $("#tl-play").onclick = () => {
+      if (play.on) { stopPlay(); render(); return; }
+      play.on = true;
+      const startAt = idx < 0 || idx >= n - 1 ? nextIndex(-1) : nextIndex(idx);
+      if (startAt < 0) { play.on = false; return; }
+      animateStep(startAt);
+    };
+    $("#tl-prev").onclick = () => { stopPlay(); showStep(idx - 1); };
+    $("#tl-next").onclick = () => {
+      stopPlay();
+      const ni = nextIndex(idx);
+      if (ni >= 0) animateStep(ni);
+    };
+    $("#tl-speed").onchange = (ev) => (play.speed = +ev.target.value);
+    $("#tl-range").oninput = (ev) => { stopPlay(); showStep(+ev.target.value); };
+    $("#tl-chart").onclick = (ev) => {
+      const r = ev.currentTarget.getBoundingClientRect();
+      const t = t0 + ((ev.clientX - r.left) / r.width * 1000 - 10) / 980 * (t1 - t0);
+      let best = 0;
+      sim.log.forEach((x, i) => { if (Math.abs(x.t - t) < Math.abs(sim.log[best].t - t)) best = i; });
+      stopPlay(); showStep(best);
+    };
+    const ex = $("#tl-exit");
+    if (ex) ex.onclick = () => { stopPlay(); replay = null; render(); };
+  }
+
   /* ---------- 主繪製 ---------- */
   function renderMapOnly() {
     drawMap($("#map"), currentView());
@@ -732,7 +907,19 @@
     drawMap($("#map"), view);
     renderSelection(view);
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === ui.tab));
-    tabs[ui.tab]($("#panel"), view);
+    const panel = $("#panel");
+    const sc0 = panel.querySelector(".scroll");
+    const keep = { p: panel.scrollTop, s: sc0 ? sc0.scrollTop : 0 };
+    tabs[ui.tab](panel, view);
+    panel.scrollTop = keep.p;
+    const sc = panel.querySelector(".scroll");
+    if (sc) {
+      sc.scrollTop = keep.s;
+      const row = sc.querySelector("tr.sel");
+      if (row && play.on && (row.offsetTop < sc.scrollTop || row.offsetTop > sc.scrollTop + sc.clientHeight - 40)) {
+        sc.scrollTop = row.offsetTop - sc.clientHeight / 2;
+      }
+    }
   }
 
   /* ---------- 事件 ---------- */
@@ -814,7 +1001,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (!$("#modal").hidden) $("#modal").hidden = true;
-        else { ui.selected = null; ui.moveMode = false; ui.suggestion = null; replay = null; render(); }
+        else { stopPlay(); ui.selected = null; ui.moveMode = false; ui.suggestion = null; replay = null; render(); }
       }
     });
   }

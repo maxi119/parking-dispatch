@@ -352,7 +352,7 @@
           const r = placeBest(plate, e.t);
           sum.washMoves++;
           if (!r) { occ[id] = plate; push({ t: e.t, type: "move", plate }, "bad", `${plate} 沒有空位可移，洗車區無法清空`); }
-          else push({ t: e.t, type: "move", plate }, lvOf(r.best.reasons), `${plate} 從 ${id} 移到 ${r.best.slot}`, { slot: r.best.slot });
+          else push({ t: e.t, type: "move", plate }, lvOf(r.best.reasons), `${plate} 從 ${id} 移到 ${r.best.slot}`, { slot: r.best.slot, from: id });
         }
       } else if (e.type === "washEnd") {
         washing = false;
@@ -388,6 +388,6 @@
       moved: re.unplaced.length ? 0 : re.moved.length,
     };
 
-    return { log, sum, washWindows, finalOcc: occ, night: night2 };
+    return { t0, startOcc: Object.assign({}, st.occ), log, sum, washWindows, finalOcc: occ, night: night2 };
   };
 })(typeof window !== "undefined" ? window : globalThis);
