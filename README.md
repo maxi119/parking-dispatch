@@ -29,6 +29,16 @@
 
 有標題列時依標題對欄位，順序可以不同；路線名稱和顏色在「時刻表」分頁修改。
 
+## 多人同步（第二階段，開發中）
+
+用 Python 啟動伺服器後，以瀏覽器開啟伺服器網址，就會自動切換成多人同步模式（標頭顯示「● 多人同步中」）：
+
+```sh
+python3 server/app.py     # http://127.0.0.1:8000/
+```
+
+開發、部署與備份見 [server/README.md](server/README.md)，規劃見 [PHASE2.md](PHASE2.md)。
+
 ## 開發
 
 ```
@@ -41,6 +51,8 @@ node tests/engine.test.js
 | `js/engine.js` | 出車檢查、衝突評估、入庫建議、整場重排、模擬 |
 | `js/demo.js` | 範例時刻表 |
 | `js/app.js` | 畫面與操作 |
+| `js/sync.js` | 多人同步（由伺服器開啟時啟用） |
+| `server/` | 多人同步伺服器（Python 標準函式庫） |
 
 ## 版權
 

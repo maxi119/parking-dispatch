@@ -126,3 +126,8 @@ td.lv-bad::before { content: "●"; color: #dc2626; }
 .route-chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 
 .site-footer { text-align: center; color: #94a3b8; font-size: 12px; padding: 4px 12px 16px; }
+
+.sync-status { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid; white-space: nowrap; }
+.sync-status[hidden] { display: none; }
+.sync-status.on { color: #15803d; border-color: #86efac; background: #f0fdf4; }
+.sync-status.off { color: #b45309; border-color: #fcd34d; background: #fffbeb; }

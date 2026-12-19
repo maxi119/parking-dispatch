@@ -65,6 +65,7 @@
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { console.warn(e); }
+    if (window.PDSync) window.PDSync.onLocalChange(S);
   }
   function pushUndo() {
     undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing }));
@@ -1079,6 +1080,25 @@
       }
     });
   }
+
+  /* 給 js/sync.js（多人同步）使用的介面 */
+  window.PDApp = {
+    getState: () => S,
+    /* 套用伺服器傳來的狀態；保留自己的「現在時間」與畫面操作 */
+    applyRemote(st) {
+      const now = S.now;
+      S = PD.clone(st);
+      S.now = now;
+      upgradeDepot(S);
+      depot = PD.buildDepot(S.depotCfg);
+      if (ui.selected && !slotOf(ui.selected)) { ui.selected = null; ui.moveMode = false; }
+      if (ui.suggestion && slotOf(ui.suggestion.plate)) ui.suggestion = null;
+      undoStack = [];
+      invalidate();
+      render();
+    },
+    toast,
+  };
 
   load();
   bind();
