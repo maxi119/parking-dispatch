@@ -306,6 +306,21 @@
     return { occ: best.occ, unplaced: best.unplaced, cost: best.cost, moved };
   };
 
+  /* 依班表產生「收班後全部回場」的停車配置：
+     班表上的車全部排進場內，依當天第一班出車時間決定停法；
+     時鐘設在第一班出車前 30 分（不早於 00:00，取 5 分整） */
+  PD.layoutFromSchedule = function (depot, schedule, opts) {
+    opts = opts || {};
+    const plates = PD.platesOf(schedule);
+    const outs = schedule.map((r) => r.out).filter((x) => x != null);
+    const first = outs.length ? Math.min(...outs) : PD.t2m("05:00");
+    const t = Math.max(0, Math.floor((first - 30) / 5) * 5);
+    const dm = {};
+    for (const p of plates) dm[p] = PD.nextDep(schedule, p, t);
+    const r = PD.rearrange(depot, plates, dm, { washing: false, washRes: opts.washRes || null });
+    return { occ: r.occ, unplaced: r.unplaced, plates, t, cost: r.cost, ev: PD.evaluate(depot, r.occ, dm) };
+  };
+
   /* ---------- 模擬：依時刻表快轉 ---------- */
   PD.simulate = function (depot, st, t0, tEnd) {
     tEnd = tEnd != null ? tEnd : 1440;
