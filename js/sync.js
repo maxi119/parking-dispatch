@@ -12,6 +12,8 @@
   let enabled = false;
   let timer = 0, retry = 0, inflight = false, pending = false;
 
+  const toLogin = () => { location.href = "/login.html?next=" + encodeURIComponent(location.pathname); };
+
   const strip = (st) => {
     const o = Object.assign({}, st);
     delete o.now;
@@ -45,11 +47,15 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ baseVersion: version, state: JSON.parse(j), client }),
       });
+      if (r.status === 401) return toLogin();
       const body = await r.json();
       if (r.ok) {
         version = body.version;
         lastJSON = j;
         setBadge(true);
+      } else if (r.status === 403) {
+        app.toast((body.error || "沒有權限") + "，已還原");
+        await refresh(true);
       } else if (r.status === 409) {
         adopt(body.version, body.state);
         app.toast("其他人剛更新了資料，已載入最新狀態，請再操作一次");
@@ -73,10 +79,11 @@
     app.applyRemote(st);
   }
 
-  async function refresh() {
+  async function refresh(force) {
     const r = await fetch("/api/state", { cache: "no-store" });
+    if (r.status === 401) { toLogin(); return false; }
     const b = await r.json();
-    if (b.version === version) return false;
+    if (b.version === version && !force) return false;
     if (b.state) adopt(b.version, b.state);
     else version = b.version;
     return true;
@@ -91,9 +98,12 @@
     es.addEventListener("state", (e) => {
       const d = JSON.parse(e.data);
       if (d.client === client || d.version <= version) return;
-      refresh().then((changed) => { if (changed) app.toast("其他人更新：" + d.summary); });
+      refresh().then((changed) => { if (changed) app.toast(`${d.by || "其他人"}更新：${d.summary}`); });
     });
-    es.onerror = () => setBadge(false, "連線中斷，重新連線中…");
+    es.onerror = () => {
+      setBadge(false, "連線中斷，重新連線中…");
+      fetch("/api/me", { cache: "no-store" }).then((r) => { if (r.status === 401) { es.close(); toLogin(); } }).catch(() => {});
+    };
   }
 
   async function init() {
@@ -103,6 +113,9 @@
     } catch (e) {
       return;
     }
+    const m = await fetch("/api/me", { cache: "no-store" });
+    if (m.status === 401) return toLogin();
+    showUser(await m.json());
     const r = await fetch("/api/state", { cache: "no-store" });
     const b = await r.json();
     enabled = true;
@@ -114,6 +127,31 @@
       app.toast("伺服器還沒有資料，已用這台電腦的資料建立共用資料");
     }
     connect();
+  }
+
+  /* 標頭顯示登入者、帳號管理、登出 */
+  function showUser(me) {
+    document.body.classList.add("server-mode", "role-" + me.user.role);
+    const box = document.getElementById("user-box");
+    if (!box) return;
+    box.hidden = false;
+    box.innerHTML = "";
+    const name = document.createElement("span");
+    name.textContent = `${me.user.name}（${me.roleName}）`;
+    box.appendChild(name);
+    if (me.user.role === "admin") {
+      const a = document.createElement("a");
+      a.href = "/users.html";
+      a.innerHTML = "<button>帳號管理</button>";
+      box.appendChild(a);
+    }
+    const out = document.createElement("button");
+    out.textContent = "登出";
+    out.onclick = async () => {
+      await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      toLogin();
+    };
+    box.appendChild(out);
   }
 
   init();

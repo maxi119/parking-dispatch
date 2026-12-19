@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2026 maxi119. All rights reserved. 版權所有，未經授權不得複製、修改或散布。 -->
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登入 — 場站停車調度</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    body { display: grid; place-items: center; min-height: 100vh; }
+    .login { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px 28px 20px; width: min(360px, 92vw); box-shadow: 0 4px 16px rgba(15, 23, 42, .08); }
+    .login h1 { font-size: 20px; margin: 0 0 4px; }
+    .login label { display: block; margin: 14px 0 4px; font-weight: 600; }
+    .login input { width: 100%; padding: 8px 10px; font-size: 15px; }
+    .login button { width: 100%; margin-top: 18px; padding: 9px; font-size: 15px; }
+    .msg { margin-top: 12px; font-size: 13px; min-height: 1.4em; }
+    .msg.err { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <form class="login" id="form" autocomplete="on">
+    <h1>場站停車調度</h1>
+    <div class="muted">請登入帳號</div>
+    <label for="u">帳號</label>
+    <input id="u" name="username" autocomplete="username" autocapitalize="off" required autofocus>
+    <label for="p">密碼</label>
+    <input id="p" name="password" type="password" autocomplete="current-password" required>
+    <button class="primary" type="submit">登入</button>
+    <div id="msg" class="msg"></div>
+    <div class="site-footer" style="padding:12px 0 0">© 2026 maxi119 版權所有</div>
+  </form>
+  <script>
+    const msg = document.getElementById("msg");
+    const next = new URLSearchParams(location.search).get("next") || "/";
+    const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
+    fetch("/api/health").then((r) => r.json()).then((h) => {
+      if (h.needsSetup) {
+        msg.className = "msg err";
+        msg.textContent = "系統還沒有帳號，請管理者在主機執行：python3 server/manage.py adduser admin --role admin";
+      }
+    }).catch(() => {});
+    document.getElementById("form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      msg.className = "msg"; msg.textContent = "登入中…";
+      try {
+        const r = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: document.getElementById("u").value, password: document.getElementById("p").value }),
+        });
+        const b = await r.json();
+        if (r.ok) { location.href = safeNext; return; }
+        msg.className = "msg err"; msg.textContent = b.error || "登入失敗";
+        document.getElementById("p").select();
+      } catch (err) {
+        msg.className = "msg err"; msg.textContent = "連不到伺服器";
+      }
+    });
+  </script>
+</body>
+</html>

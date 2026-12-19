@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2026 maxi119. All rights reserved. 版權所有，未經授權不得複製、修改或散布。 -->
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>帳號管理 — 場站停車調度</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .wrap { max-width: 860px; margin: 16px auto; padding: 0 12px; }
+    .box { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+    .box h2 { font-size: 16px; margin: 0 0 10px; }
+    table td, table th { font-size: 13px; padding: 6px; vertical-align: middle; }
+    tr.off td { color: #94a3b8; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: end; }
+    .grid label { display: block; font-size: 12px; color: #475569; }
+    .grid input, .grid select { width: 100%; }
+    .pw { display: none; gap: 4px; margin-top: 4px; }
+    .pw.show { display: flex; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><h1>帳號管理</h1><span class="muted" id="me"></span></div>
+    <div class="actions"><a href="/"><button>回到調度畫面</button></a></div>
+  </header>
+  <div class="wrap">
+    <div class="box">
+      <h2>新增帳號</h2>
+      <form id="add" class="grid" autocomplete="off">
+        <div><label>帳號（英數字）</label><input name="username" required pattern="[A-Za-z0-9_.\-]{2,32}"></div>
+        <div><label>姓名</label><input name="name"></div>
+        <div><label>角色</label><select name="role" id="add-role"></select></div>
+        <div><label>密碼（至少 8 字）</label><input name="password" type="password" minlength="8" required autocomplete="new-password"></div>
+        <div><button class="primary" type="submit">新增</button></div>
+      </form>
+    </div>
+    <div class="box">
+      <h2>帳號列表</h2>
+      <div class="muted">管理者：全部功能與帳號管理。調度員：修改所有調度資料。場站人員：只能回報停車位置與洗車狀態。</div>
+      <table id="list"></table>
+    </div>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <footer class="site-footer">© 2026 maxi119 版權所有，保留一切權利。</footer>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    let roles = {}, meId = null;
+    function toast(t) { const el = $("#toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), 2600); }
+    async function api(method, path, body) {
+      const r = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+      if (r.status === 401) { location.href = "/login.html?next=/users.html"; throw new Error("401"); }
+      const b = await r.json();
+      if (!r.ok) throw new Error(b.error || r.status);
+      return b;
+    }
+    async function load() {
+      const me = await api("GET", "/api/me");
+      meId = me.user.id;
+      $("#me").textContent = `${me.user.name}（${me.roleName}）`;
+      if (me.user.role !== "admin") { document.querySelector(".wrap").innerHTML = '<div class="box">只有管理者可以管理帳號。</div>'; return; }
+      const d = await api("GET", "/api/users");
+      roles = d.roles;
+      $("#add-role").innerHTML = Object.entries(roles).map(([k, v]) => `<option value="${k}" ${k === "dispatcher" ? "selected" : ""}>${v}</option>`).join("");
+      $("#list").innerHTML = `<tr><th>帳號</th><th>姓名</th><th>角色</th><th>狀態</th><th></th></tr>` + d.items.map((u) => `
+        <tr class="${u.disabled ? "off" : ""}" data-id="${u.id}">
+          <td>${esc(u.username)}${u.id === meId ? "（你）" : ""}</td>
+          <td><input data-f="name" value="${esc(u.name)}" size="10"></td>
+          <td><select data-f="role">${Object.entries(roles).map(([k, v]) => `<option value="${k}" ${k === u.role ? "selected" : ""}>${v}</option>`).join("")}</select></td>
+          <td>${u.disabled ? "停用" : "使用中"}</td>
+          <td><button data-a="pw">重設密碼</button> <button data-a="toggle" class="${u.disabled ? "" : "danger"}">${u.disabled ? "啟用" : "停用"}</button>
+            <div class="pw"><input type="password" placeholder="新密碼（至少 8 字）" minlength="8" autocomplete="new-password"><button data-a="pwsave" class="primary">儲存</button></div></td>
+        </tr>`).join("");
+    }
+    $("#list").addEventListener("change", async (e) => {
+      const tr = e.target.closest("tr[data-id]"), f = e.target.dataset.f;
+      if (!tr || !f) return;
+      try { await api("PATCH", `/api/users/${tr.dataset.id}`, { [f]: e.target.value }); toast("已更新"); }
+      catch (err) { toast("失敗：" + err.message); }
+      load();
+    });
+    $("#list").addEventListener("click", async (e) => {
+      const tr = e.target.closest("tr[data-id]"), a = e.target.dataset.a;
+      if (!tr || !a) return;
+      const id = tr.dataset.id;
+      try {
+        if (a === "pw") { tr.querySelector(".pw").classList.toggle("show"); tr.querySelector(".pw input").focus(); return; }
+        if (a === "pwsave") {
+          await api("PATCH", `/api/users/${id}`, { password: tr.querySelector(".pw input").value });
+          toast("已重設密碼，該帳號需重新登入");
+        }
+        if (a === "toggle") {
+          const disabled = !tr.classList.contains("off");
+          await api("PATCH", `/api/users/${id}`, { disabled });
+          toast(disabled ? "已停用，該帳號立即登出" : "已啟用");
+        }
+      } catch (err) { toast("失敗：" + err.message); }
+      load();
+    });
+    $("#add").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      try { await api("POST", "/api/users", f); e.target.reset(); toast(`已新增 ${f.username}`); load(); }
+      catch (err) { toast("失敗：" + err.message); }
+    });
+    load().catch(() => {});
+  </script>
+</body>
+</html>

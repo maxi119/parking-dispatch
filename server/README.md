@@ -6,8 +6,19 @@
 
 ```sh
 cd /mnt/c/Users/User/Documents/GitHub/parking-dispatch
+python3 server/manage.py adduser admin --role admin --name 系統管理者   # 第一次：建立管理者
 python3 server/app.py                 # http://127.0.0.1:8000/
 ```
+
+帳號管理指令：
+
+```sh
+python3 server/manage.py list                 # 列出帳號
+python3 server/manage.py adduser wang --role dispatcher --name 王小明
+python3 server/manage.py passwd admin         # 忘記密碼時重設（也會解除停用）
+```
+
+角色：`admin` 管理者、`dispatcher` 調度員、`yard` 場站人員。登入後管理者也可以在網頁的「帳號管理」新增與管理帳號。
 
 Windows 的瀏覽器直接開 `http://127.0.0.1:8000/`。開兩個分頁可以測試多人同步。
 
@@ -25,7 +36,7 @@ python3 -m unittest discover -s server/tests -v
 node tests/engine.test.js        # 前端調度引擎（需要 Node.js，開發機才需要）
 ```
 
-第一次啟動時伺服器沒有資料，第一個開啟網頁的瀏覽器會把自己的資料上傳成共用資料。
+第一次啟動時伺服器沒有資料，第一位登入的管理者或調度員，會把自己瀏覽器裡的資料上傳成共用資料。
 
 ## 部署（Linux 主機）
 
@@ -66,6 +77,10 @@ server {
     server_name parking.example.com;           # 換成實際網域
     # ssl_certificate / ssl_certificate_key：可用 certbot 申請免費憑證
 
+    # 伺服器用 Host 檢查請求來源、用 X-Forwarded-Proto 決定 cookie 是否加 Secure
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
     location /api/events {
         proxy_pass http://127.0.0.1:8000;
         proxy_http_version 1.1;
@@ -82,7 +97,7 @@ server {
 }
 ```
 
-> 在完成 M2（帳號登入）之前，請不要把服務開放到公司以外的網路。
+> 對外開放前請確認：已透過 HTTPS 存取、已建立管理者並停用不需要的帳號、伺服器只聽 `127.0.0.1`（由 nginx 轉發）。
 
 ### 3. 每日備份
 
@@ -100,6 +115,8 @@ server {
 |---|---|
 | `app.py` | HTTP 伺服器：狀態 API、SSE、靜態檔案（白名單） |
 | `store.py` | SQLite：狀態與版本號、操作紀錄、操作摘要 |
+| `auth.py` | 帳號、密碼雜湊、登入 session、權限 |
+| `manage.py` | 帳號管理指令 |
 | `backup.py` | 備份腳本 |
 | `tests/` | 單元測試 |
 

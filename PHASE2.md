@@ -60,16 +60,40 @@
 | GET | `/api/state` | 最新狀態：`{ version, state }`（尚無資料時 `state` 為 `null`） |
 | PUT | `/api/state` | 更新：`{ baseVersion, state, client }` → 200 `{ version }`；版本衝突 409 `{ version, state }` |
 | GET | `/api/events` | SSE：`hello`（連線時的版本）、`state`（有更新）；每 20 秒心跳 |
-| GET | `/api/audit?limit=50` | 操作紀錄（新的在前） |
+| GET | `/api/audit?limit=50` | 操作紀錄（新的在前，含操作者帳號） |
+| POST | `/api/login` | 登入：`{ username, password }`，成功設定 session cookie |
+| POST | `/api/logout` | 登出 |
+| GET | `/api/me` | 目前登入者與角色 |
+| GET | `/api/users` | 帳號列表（管理者） |
+| POST | `/api/users` | 新增帳號（管理者） |
+| PATCH | `/api/users/{id}` | 修改姓名、角色、密碼、停用（管理者） |
+
+除了 `/api/health`、`/api/login`、`/api/logout`，所有 API 都要登入，未登入回 401。
 
 ---
 
-## 5. 里程碑
+## 5. 帳號與權限（M2）
+
+| 角色 | 可以做的事 |
+|---|---|
+| 管理者 | 全部功能，加上帳號管理（`/users.html`） |
+| 調度員 | 修改所有調度資料：停車、時刻表、路線、場站設定、洗車 |
+| 場站人員 | 只能回報停車位置與切換洗車狀態（伺服器檢查，畫面也隱藏其他功能） |
+
+- 密碼以 scrypt 加鹽雜湊儲存，至少 8 個字元。
+- 同一帳號連續輸錯 5 次，鎖定 10 分鐘。
+- Session cookie：HttpOnly、SameSite=Strict；經 HTTPS 反向代理時加上 Secure。12 小時沒有操作自動登出。
+- 改密碼或停用帳號時，該帳號所有登入立即失效。
+- 修改資料的請求會檢查來源網站（Origin），防止跨站請求偽造。
+- 至少保留一位可用的管理者。
+- 第一位管理者用指令建立：`python3 server/manage.py adduser admin --role admin`。
+
+## 6. 里程碑
 
 | # | 項目（估價單） | 內容 | 狀態 |
 |---|---|---|---|
-| M1 | 雲端架構與資料庫、多人即時同步 | Python 伺服器、SQLite、狀態 API、SSE、版本衝突處理、操作紀錄、前端多人模式 | ✅ 進行中第一版 |
-| M2 | 帳號與權限 | 登入、session、調度員／場站人員／管理者權限；密碼以 scrypt 雜湊 | |
+| M1 | 雲端架構與資料庫、多人即時同步 | Python 伺服器、SQLite、狀態 API、SSE、版本衝突處理、操作紀錄、前端多人模式 | ✅ |
+| M2 | 帳號與權限 | 登入、session、調度員／場站人員／管理者權限；密碼以 scrypt 雜湊 | ✅ |
 | M3 | 手機版（場站人員） | 手機畫面、回報停車位置、查看移車指示、加到主畫面（PWA） | |
 | M4 | 移車步驟清單 | 晚間重排後產生逐步移車順序 | |
 | M5 | LINE 自動推播 | LINE 官方帳號 Messaging API；定時與衝突時推播 | |
@@ -80,13 +104,13 @@
 
 ---
 
-## 6. 開發與部署
+## 7. 開發與部署
 
 見 [server/README.md](server/README.md)。
 
 ---
 
-## 7. 待確認
+## 8. 待確認
 
 - 【待確認】正式主機的 Linux 版本與 Python 版本？（開發用 WSL Ubuntu 26.04、Python 3.14；程式以 Python 3.10 以上為目標）
 - 【待確認】主機是否已有 nginx？網域名稱？

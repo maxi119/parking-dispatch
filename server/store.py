@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS audit (
     ts      REAL NOT NULL,
     version INTEGER NOT NULL,
     client  TEXT,
-    summary TEXT NOT NULL
+    summary TEXT NOT NULL,
+    username TEXT
 );
 """
 
@@ -39,6 +40,9 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        cols = [r[1] for r in self.db.execute("PRAGMA table_info(audit)")]
+        if "username" not in cols:  # M1 建立的資料庫
+            self.db.execute("ALTER TABLE audit ADD COLUMN username TEXT")
         if self.db.execute("SELECT 1 FROM state WHERE id = 1").fetchone() is None:
             self.db.execute("INSERT INTO state (id, version, body, updated_at) VALUES (1, 0, NULL, ?)", (time.time(),))
         self.db.commit()
@@ -48,13 +52,16 @@ class Store:
             version, body = self.db.execute("SELECT version, body FROM state WHERE id = 1").fetchone()
         return version, (json.loads(body) if body else None)
 
-    def put(self, base_version, state, client=""):
-        """版本相符才寫入；回傳 (新版本, 操作摘要)。不相符丟出 Conflict。"""
+    def put(self, base_version, state, client="", username="", check=None):
+        """版本相符才寫入；回傳 (新版本, 操作摘要)。不相符丟出 Conflict。
+        check(old, new)：寫入前的權限檢查，在同一把鎖內執行，可丟出例外拒絕寫入。"""
         with self.lock:
             version, body = self.db.execute("SELECT version, body FROM state WHERE id = 1").fetchone()
             old = json.loads(body) if body else None
             if base_version != version:
                 raise Conflict(version, old)
+            if check:
+                check(old, state)
             new_version = version + 1
             summary = summarize(old, state)
             now = time.time()
@@ -63,8 +70,8 @@ class Store:
                 (new_version, json.dumps(state, ensure_ascii=False), now),
             )
             self.db.execute(
-                "INSERT INTO audit (ts, version, client, summary) VALUES (?, ?, ?, ?)",
-                (now, new_version, client[:64], summary),
+                "INSERT INTO audit (ts, version, client, summary, username) VALUES (?, ?, ?, ?, ?)",
+                (now, new_version, client[:64], summary, username),
             )
             self.db.commit()
         return new_version, summary
@@ -73,9 +80,9 @@ class Store:
         limit = max(1, min(int(limit), 500))
         with self.lock:
             rows = self.db.execute(
-                "SELECT ts, version, client, summary FROM audit ORDER BY id DESC LIMIT ?", (limit,)
+                "SELECT ts, version, client, summary, username FROM audit ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
-        return [{"ts": r[0], "version": r[1], "client": r[2], "summary": r[3]} for r in rows]
+        return [{"ts": r[0], "version": r[1], "client": r[2], "summary": r[3], "username": r[4]} for r in rows]
 
     def backup(self, dest_path):
         """線上備份到另一個檔案（不影響使用中的服務）。"""
