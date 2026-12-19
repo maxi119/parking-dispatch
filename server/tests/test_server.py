@@ -184,6 +184,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn("場站停車調度".encode(), body)
         self.assertEqual(self.req("GET", "/js/engine.js")[0], 200)
+        self.assertEqual(self.req("GET", "/help.html")[0], 200)
         for path in ["/server/app.py", "/.git/config", "/js/../server/app.py", "/LICENSE", "/data/parking.sqlite"]:
             self.assertEqual(self.req("GET", path)[0], 404, path)
 

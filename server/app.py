@@ -25,7 +25,7 @@ from auth import ROLES, SESSION_TTL, Auth, AuthError, yard_allowed  # noqa: E402
 from store import Conflict, Store  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent  # 專案根目錄（網頁檔案）
-STATIC_FILES = {"index.html", "login.html", "users.html"}
+STATIC_FILES = {"index.html", "login.html", "users.html", "help.html"}
 STATIC_DIRS = {"js", "css", "docs"}
 MAX_BODY = 4 * 1024 * 1024
 HEARTBEAT = 20  # 秒
