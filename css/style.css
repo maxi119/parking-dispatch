@@ -145,3 +145,8 @@ table.sched tr[data-ed]:hover td { background: #f1f5f9; }
 table.sched tr.off td { color: #94a3b8; text-decoration: line-through; }
 table.sched tr.off td:last-child { text-decoration: none; }
 table.sched tr.editing td { background: #e0f2fe; }
+
+/* 地圖下方提示列、盤點 */
+.hint-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; padding: 4px 2px; }
+.inv-card { border-color: #0ea5e9; box-shadow: 0 0 0 2px #bae6fd; }
+#map .slot { touch-action: none; }
