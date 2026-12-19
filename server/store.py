@@ -120,6 +120,12 @@ def summarize(old, new):
         parts.append("開始洗車" if new.get("washing") else "洗車結束")
     if old.get("washRes") != new.get("washRes"):
         parts.append("修改預約洗車")
+    ov, nv = old.get("vehicles") or {}, new.get("vehicles") or {}
+    status_name = {"off": "停駛", "repair": "場內維修", "shop": "送廠"}
+    for plate in sorted(set(ov) | set(nv)):
+        o, n = (ov.get(plate) or {}).get("status"), (nv.get(plate) or {}).get("status")
+        if o != n:
+            parts.append(f"{plate} {status_name.get(n, n)}" if n else f"{plate} 恢復正常")
     if old.get("schedule") != new.get("schedule"):
         parts.append(f"更新時刻表（{len(new.get('schedule') or [])} 班次）")
     if old.get("routes") != new.get("routes"):

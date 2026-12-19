@@ -136,5 +136,12 @@ td.lv-bad::before { content: "●"; color: #dc2626; }
 .user-box[hidden] { display: none; }
 /* 多人模式：場站人員只看得到回報相關功能；不提供「回到範例資料」以免覆蓋共用資料 */
 body.role-yard .tabs [data-tab="schedule"], body.role-yard .tabs [data-tab="depot"],
-body.role-yard .tabs [data-tab="saves"], body.role-yard #btn-rearrange { display: none; }
+body.role-yard .tabs [data-tab="saves"], body.role-yard #btn-rearrange, body.role-yard #sel-veh { display: none; }
 body.server-mode #sv-reset, body.server-mode #sv-reset + * { display: none; }
+
+/* 時刻表：可點選編輯、停開 */
+table.sched tr[data-ed] { cursor: pointer; }
+table.sched tr[data-ed]:hover td { background: #f1f5f9; }
+table.sched tr.off td { color: #94a3b8; text-decoration: line-through; }
+table.sched tr.off td:last-child { text-decoration: none; }
+table.sched tr.editing td { background: #e0f2fe; }

@@ -223,6 +223,9 @@ class UnitTest(unittest.TestCase):
         old = sample_state({"A1": "301", "B1-01": "302"})
         new = sample_state({"A1": "301", "C1": "303"}, washing=True)
         self.assertEqual(summarize(old, new), "302 出場（B1-01）；303 停入 C1；開始洗車")
+        v1 = dict(new, vehicles={"305": {"status": "shop", "since": 300}})
+        self.assertEqual(summarize(new, v1), "305 送廠")
+        self.assertEqual(summarize(v1, new), "305 恢復正常")
 
     def test_store_backup_and_old_db_migration(self):
         with tempfile.TemporaryDirectory() as d:

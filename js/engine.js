@@ -25,8 +25,40 @@
 
   /* ---------- 時刻表 ---------- */
   PD.platesOf = (schedule) => [...new Set(schedule.map((r) => r.plate))].sort();
+  /* off: true 的班次是停開（車輛停駛、維修、送廠且沒有轉給別台），引擎一律略過 */
   PD.tripsOf = (schedule, plate) =>
-    schedule.filter((r) => r.plate === plate && r.out != null).sort((a, b) => a.out - b.out);
+    schedule.filter((r) => r.plate === plate && r.out != null && !r.off).sort((a, b) => a.out - b.out);
+
+  /* 兩個班次時間重疊（回場空白＝連班不回站，視為到當天結束） */
+  const tripEnd = (r) => (r.back != null ? r.back : 1440);
+  PD.tripsOverlap = (a, b) => a.out < tripEnd(b) && b.out < tripEnd(a);
+
+  /* 班次轉給另一台車：scope "rest" 只轉時間 t 之後出車的班次，"all" 全部轉。
+     回傳新的時刻表（不改原本的）、轉了幾班、和對方原有班次重疊的地方 */
+  PD.transferTrips = function (schedule, from, to, t, scope) {
+    const moved = [], overlaps = [];
+    const own = schedule.filter((r) => r.plate === to && !r.off);
+    const rows = schedule.map((r) => {
+      if (r.plate !== from || r.off || r.out == null || (scope === "rest" && r.out < t)) return r;
+      const n = Object.assign({}, r, { plate: to, from, note: [r.note, `代 ${from}`].filter(Boolean).join("；") });
+      moved.push(n);
+      for (const o of own) if (PD.tripsOverlap(n, o)) overlaps.push({ trip: n, with: o });
+      return n;
+    });
+    return { rows, moved, overlaps };
+  };
+  /* 停開或恢復某台車的班次（不轉給別台時用） */
+  PD.setTripsOff = function (schedule, plate, t, scope, off) {
+    let count = 0;
+    const rows = schedule.map((r) => {
+      if (r.plate !== plate || !!r.off === off || r.out == null || (scope === "rest" && r.out < t)) return r;
+      count++;
+      const n = Object.assign({}, r);
+      if (off) n.off = true; else delete n.off;
+      return n;
+    });
+    return { rows, count };
+  };
 
   /* 在時間 t 停在場內的車，下一次出車時間；今天沒有了就看明天第一班 */
   PD.nextDep = function (schedule, plate, t) {
@@ -108,7 +140,7 @@
     const t = (m) => (m == null ? "" : PD.m2t(m).replace("翌", ""));
     const lines = ["車號,出車時間,回場時間,路線,備註"];
     schedule
-      .slice()
+      .filter((r) => !r.off)
       .sort((a, b) => a.plate.localeCompare(b.plate) || a.out - b.out)
       .forEach((r) => lines.push([r.plate, t(r.out), t(r.back), r.route || "", r.note || ""].join(",")));
     return lines.join("\n");
@@ -311,8 +343,9 @@
      時鐘設在第一班出車前 30 分（不早於 00:00，取 5 分整） */
   PD.layoutFromSchedule = function (depot, schedule, opts) {
     opts = opts || {};
-    const plates = PD.platesOf(schedule);
-    const outs = schedule.map((r) => r.out).filter((x) => x != null);
+    const ex = new Set(opts.exclude || []);
+    const plates = PD.platesOf(schedule).filter((p) => !ex.has(p));
+    const outs = schedule.filter((r) => !r.off && !ex.has(r.plate)).map((r) => r.out).filter((x) => x != null);
     const first = outs.length ? Math.min(...outs) : PD.t2m("05:00");
     const t = Math.max(0, Math.floor((first - 30) / 5) * 5);
     const dm = {};
@@ -328,6 +361,7 @@
     let washing = !!st.washing;
     const events = [];
     for (const r of st.schedule) {
+      if (r.off) continue;
       if (r.out != null && r.out >= t0 && r.out <= tEnd) events.push({ t: r.out, k: 1, type: "out", plate: r.plate, route: r.route || "" });
       if (r.back != null && r.back >= t0 && r.back <= tEnd) events.push({ t: r.back, k: 2, type: "back", plate: r.plate });
     }
