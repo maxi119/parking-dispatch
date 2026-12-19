@@ -62,6 +62,8 @@ python3 server/app.py     # http://127.0.0.1:8000/
 
 開發、部署與備份見 [server/README.md](server/README.md)，規劃見 [PHASE2.md](PHASE2.md)。
 
+與市面上場站調度系統的比較見 [COMPARISON.md](COMPARISON.md)。
+
 ## 開發
 
 ```
