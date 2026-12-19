@@ -35,6 +35,7 @@
       schedule: PD.demoSchedule(7),
       occ: {}, now: PD.t2m("04:30"), washing: false, washRes: null,
       routes: PD.clone(PD.DEFAULT_ROUTES),
+      vehicles: {},
     };
     depot = PD.buildDepot(st.depotCfg);
     const plates = PD.platesOf(st.schedule);
@@ -56,6 +57,7 @@
   /* 總站的預設配置更新時，舊存檔換成新配置（車位編號不變，停車狀態保留） */
   function upgradeDepot(st) {
     if (!st.routes) st.routes = PD.clone(PD.DEFAULT_ROUTES);
+    if (!st.vehicles) st.vehicles = {};
     const cfg = st.depotCfg, def = PD.DEFAULT_DEPOT;
     if (cfg && cfg.id === def.id && (cfg.version || 1) < def.version) {
       st.depotCfg = PD.clone(def);
@@ -67,7 +69,7 @@
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { console.warn(e); }
   }
   function pushUndo() {
-    undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing }));
+    undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing, schedule: S.schedule, vehicles: S.vehicles }));
     if (undoStack.length > 30) undoStack.shift();
   }
   function invalidate() { stopPlay(); sim = null; replay = null; }
@@ -79,6 +81,13 @@
     inDepot().forEach((p) => set.add(p));
     return [...set].sort();
   };
+  /* 車輛狀態：沒有記錄＝正常 */
+  const VSTAT = {
+    off: { name: "停駛", short: "停駛", inside: true },
+    repair: { name: "場內維修", short: "維修", inside: true },
+    shop: { name: "送廠", short: "送廠", inside: false },
+  };
+  const vehStatus = (plate) => (S.vehicles && S.vehicles[plate] ? S.vehicles[plate].status : null);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
   function currentView() {
@@ -178,8 +187,9 @@
       const cx = s.x + s.w / 2, narrow = s.w < 60;
       if (plate) {
         const late = view.overdue && view.overdue.has(plate);
-        const dep = late ? (narrow ? "逾時" : "應已出車") : r && isFinite(r.dep) ? PD.m2t(r.dep) : "—";
-        const depColor = late ? COLOR.badS : COLOR.muted;
+        const vs = vehStatus(plate);
+        const dep = vs ? VSTAT[vs].short : late ? (narrow ? "逾時" : "應已出車") : r && isFinite(r.dep) ? PD.m2t(r.dep) : "—";
+        const depColor = vs ? COLOR.slowS : late ? COLOR.badS : COLOR.muted;
         if (narrow) {
           el("text", { x: cx, y: s.y + s.h / 2 - 4, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: COLOR.text, "font-family": font }, g, plate);
           el("text", { x: cx, y: s.y + s.h / 2 + 12, "text-anchor": "middle", "font-size": 9.5, fill: depColor, "font-weight": late ? 700 : 400, "font-family": font }, g, dep);
@@ -255,7 +265,9 @@
     }
     const r = view.ev.byPlate[ui.selected];
     let status;
-    if (!isFinite(r.dep)) status = "時刻表沒有這台車";
+    const vs = vehStatus(ui.selected);
+    if (vs) status = `<span style="color:${COLOR.slowS}">${VSTAT[vs].name}中，不排班</span>`;
+    else if (!isFinite(r.dep)) status = "時刻表沒有這台車";
     else if (!r.ok) status = `<span style="color:${COLOR.badS}">出車時會被 ${r.blockers.map((b) => `${esc(b.plate)}（${b.slot}）`).join("、")} 擋住，需移車 ${r.blockers.length} 次</span>`;
     else if (r.cost > 1) status = `<span style="color:${COLOR.slowS}">出車要${r.via}（來回 ${r.cost} 次）</span>`;
     else status = `<span style="color:${COLOR.okS}">直出</span>`;
@@ -268,6 +280,7 @@
       <span class="row" style="margin:0">
         <button id="sel-move" class="${ui.moveMode ? "primary" : ""}">${ui.moveMode ? "點一個空位…" : "移動"}</button>
         <button id="sel-out">出場</button>
+        <button id="sel-veh">車輛狀態</button>
         <button id="sel-close">取消選取</button>
       </span></div>`;
     $("#sel-move").onclick = () => { ui.moveMode = !ui.moveMode; render(); };
@@ -278,6 +291,7 @@
       ui.selected = null; ui.moveMode = false;
       invalidate(); render();
     };
+    $("#sel-veh").onclick = () => { ui.tab = "schedule"; ui.vehPlate = ui.selected; ui.vehStatus = vehStatus(ui.selected) || "repair"; ui.vehOpen = true; render(); };
     $("#sel-close").onclick = () => { ui.selected = null; ui.moveMode = false; render(); };
   }
 
@@ -308,7 +322,7 @@
     if (old) delete S.occ[old];
     S.occ[slot] = plate;
     if (t > S.now) S.now = t;
-    toast(`${plate} 停入 ${slot}`);
+    toast(`${plate} 停入 ${slot}${vehStatus(plate) === "shop" ? "。送廠回來了嗎？到「時刻表 → 車輛狀態」按「恢復正常」" : ""}`);
     ui.suggestion = null; ui.arrPlate = ""; ui.arrTime = null; ui.selected = plate;
     invalidate(); render();
   }
@@ -320,7 +334,7 @@
     const inside = inDepot();
     const outside = allPlates().filter((x) => !inside.has(x));
     const soon = S.schedule
-      .filter((r) => r.back != null && !inside.has(r.plate) && r.back >= S.now - 30 && r.back <= S.now + 120)
+      .filter((r) => r.back != null && !r.off && !inside.has(r.plate) && r.back >= S.now - 30 && r.back <= S.now + 120)
       .sort((a, b) => a.back - b.back);
     const empties = depot.order.filter((id) => !S.occ[id] && !(S.washing && depot.slots[id].zoneType === "wash")).length;
     let h = `<h3>車輛回場</h3>
@@ -477,6 +491,29 @@
       .sort((a, b) => a.plate.localeCompare(b.plate) || a.out - b.out);
     const count = (name) => S.schedule.filter((r) => (r.route || "") === name).length;
     const noRoute = count("");
+    const tm = (m) => (m == null ? "" : PD.m2t(m % 1440));
+    const abn = Object.keys(S.vehicles).filter(vehStatus).sort();
+    // 送廠、維修、停駛的車，時刻表上還有沒處理的班次（例如剛匯入新班表）
+    const pending = abn.map((pl) => ({ pl, n: S.schedule.filter((r) => r.plate === pl && !r.off && r.out >= S.now).length })).filter((x) => x.n);
+    const normalPlates = allPlates().filter((x) => !vehStatus(x));
+    const vp = ui.vehPlate || "";
+    let edBox = "";
+    if (typeof ui.editRow === "number" && !S.schedule[ui.editRow]) ui.editRow = null;
+    if (ui.editRow != null) {
+      const isNew = ui.editRow === "new";
+      const r = isNew ? { plate: "", out: null, back: null, route: "", note: "" } : S.schedule[ui.editRow];
+      edBox = `<div class="card hl"><b>${isNew ? "新增班次" : "編輯班次"}</b>
+        <div class="row"><label>車號 <input id="ed-plate" list="plates-all" size="6" value="${esc(r.plate)}"></label>
+          <label>出車 <input type="time" id="ed-out" step="300" value="${tm(r.out)}"></label>
+          <label>回場 <input type="time" id="ed-back" step="300" value="${tm(r.back)}"></label></div>
+        <div class="row"><label>路線 <select id="ed-route"><option value="">（未填）</option>${S.routes
+          .map((x) => `<option ${x.name === r.route ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+          <label>備註 <input id="ed-note" size="12" value="${esc(r.note || "")}"></label>
+          <label><input type="checkbox" id="ed-off" ${r.off ? "checked" : ""}> 停開</label></div>
+        <div class="muted">回場空白＝連班不回站；回場早於出車＝隔天回場。</div>
+        <div class="row"><button id="ed-save" class="primary">儲存</button>${isNew ? "" : `<button id="ed-del" class="danger">刪除這班</button>`}<button id="ed-cancel">取消</button></div>
+        <datalist id="plates-all">${allPlates().map((x) => `<option value="${esc(x)}">`).join("")}</datalist></div>`;
+    }
     p.innerHTML = `<h3>出車時刻表</h3>
       <div class="muted">${plates.length} 台車、${S.schedule.length} 班次。格式：車號,出車時間,回場時間,路線,備註；回場空白代表連班不回站。有標題列時依標題對欄位，順序可以不同。</div>
       ${ui.offerGen ? `<div class="card hl"><b>時刻表已更新。</b>要依新時刻表重新產生停車配置嗎？會清空場內，把時刻表上的 ${plates.length} 台車全部排進車位（收班後全部回場的狀態）。
@@ -486,7 +523,27 @@
         <button id="sc-export">匯出 CSV</button>
         <button id="sc-demo">產生範例資料</button>
         <button id="sc-gen" title="清空場內，依時刻表把全部車輛排進車位">依班表產生停車配置</button>
+        <button id="sc-add">新增班次</button>
       </div>
+      ${pending.map((x) => `<div class="card" style="color:${COLOR.slowS}"><b>${esc(x.pl)}</b> ${VSTAT[vehStatus(x.pl)].name}中，時刻表還有 ${x.n} 班要出車。
+        <div class="row"><button data-poff="${esc(x.pl)}">這些班次停開</button><button data-pto="${esc(x.pl)}">轉給別台…</button></div></div>`).join("")}
+      <details ${ui.vehOpen ? "open" : ""} id="veh-box"><summary>車輛狀態：送廠、維修、停駛${abn.length ? `（${abn.length} 台）` : ""}</summary>
+        ${abn.length ? `<table><tr><th>車號</th><th>狀態</th><th>從</th><th></th></tr>${abn
+          .map((pl) => {
+            const back = S.schedule.filter((r) => r.from === pl && !r.off && r.out >= S.now).length;
+            return `<tr><td>${esc(pl)}</td><td>${VSTAT[vehStatus(pl)].name}</td><td class="muted">${PD.m2t(S.vehicles[pl].since)}</td>
+              <td><button data-vok="${esc(pl)}">恢復正常</button>${back ? ` <button data-vback="${esc(pl)}" title="把轉給別台、還沒出車的班次收回">恢復並收回 ${back} 班</button>` : ""}</td></tr>`;
+          }).join("")}</table>` : `<div class="muted">所有車輛正常。</div>`}
+        <div class="row"><label>車號 <select id="vh-plate"><option value=""></option>${allPlates()
+          .map((x) => `<option value="${esc(x)}" ${x === vp ? "selected" : ""}>${esc(x)}${vehStatus(x) ? "（" + VSTAT[vehStatus(x)].name + "）" : ""}</option>`).join("")}</select></label>
+          <label>改為 <select id="vh-status">${Object.keys(VSTAT).map((k) => `<option value="${k}" ${k === ui.vehStatus ? "selected" : ""}>${VSTAT[k].name}</option>`).join("")}</select></label></div>
+        <div class="row"><label>它的班次 <select id="vh-to"><option value="">停開（不轉給別台）</option>${normalPlates
+          .filter((x) => x !== vp).map((x) => `<option ${x === ui.vehTo ? "selected" : ""} value="${esc(x)}">轉給 ${esc(x)}</option>`).join("")}</select></label>
+          <select id="vh-scope"><option value="rest">${PD.m2t(S.now)} 之後的班次</option><option value="all" ${ui.vehScope === "all" ? "selected" : ""}>全部班次</option></select></div>
+        <div id="vh-preview" class="muted"></div>
+        <div class="row"><button id="vh-apply" class="primary">套用</button></div>
+      </details>
+      ${edBox}
       <details><summary>從 Excel 貼上</summary>
         <textarea id="sc-paste" rows="6" placeholder="車號	出車時間	回場時間	路線	備註&#10;301	06:10	09:40	路線 1"></textarea>
         <div class="row"><button id="sc-apply" class="primary">取代時刻表</button><button id="sc-append">加到時刻表後面</button></div>
@@ -500,10 +557,12 @@
       <div class="row"><label>篩選路線 <select id="sc-filter"><option value="">全部</option>${S.routes
         .map((r) => `<option value="${esc(r.name)}" ${f === r.name ? "selected" : ""}>${esc(r.name)}（${count(r.name)}）</option>`).join("")}
         ${noRoute ? `<option value="" disabled>未填路線 ${noRoute} 班</option>` : ""}</select></label></div>
-      <div class="scroll" style="margin-top:8px"><table><tr><th>車號</th><th>出車</th><th>回場</th><th>路線</th><th>備註</th><th>狀態</th></tr>${rows
+      <div class="muted">點一列可以修改或刪除。</div>
+      <div class="scroll" style="margin-top:4px"><table class="sched"><tr><th>車號</th><th>出車</th><th>回場</th><th>路線</th><th>備註</th><th>狀態</th></tr>${rows
         .map((r) => {
-          const state = r.out <= S.now && (r.back == null || r.back > S.now) ? "出車中" : r.out > S.now ? "" : "已完成";
-          return `<tr><td>${esc(r.plate)}</td><td>${PD.m2t(r.out)}</td><td>${r.back == null ? "—" : PD.m2t(r.back)}</td><td>${r.route ? routeChip(r.route) : ""}</td><td>${esc(r.note || "")}</td><td class="muted">${state}</td></tr>`;
+          const state = r.off ? "停開" : r.out <= S.now && (r.back == null || r.back > S.now) ? "出車中" : r.out > S.now ? "" : "已完成";
+          const idx = S.schedule.indexOf(r);
+          return `<tr data-ed="${idx}" class="${r.off ? "off" : ""} ${ui.editRow === idx ? "editing" : ""}"><td>${esc(r.plate)}</td><td>${PD.m2t(r.out)}</td><td>${r.back == null ? "—" : PD.m2t(r.back)}</td><td>${r.route ? routeChip(r.route) : ""}</td><td>${esc(r.note || "")}</td><td class="muted">${state}</td></tr>`;
         }).join("")}</table></div>`;
     $("#sc-import").onclick = () => $("#file-csv").click();
     $("#sc-export").onclick = () => download("時刻表.csv", "\uFEFF" + PD.toCSV(S.schedule), "text/csv");
@@ -514,6 +573,56 @@
       invalidate(); render(); toast("已產生新的範例時刻表");
     };
     $("#sc-gen").onclick = generateLayout;
+    $("#sc-add").onclick = () => { ui.editRow = "new"; render(); };
+    p.querySelectorAll("[data-ed]").forEach((tr) => (tr.onclick = () => { ui.editRow = +tr.dataset.ed; render(); }));
+    if (ui.editRow != null) {
+      $("#ed-cancel").onclick = () => { ui.editRow = null; render(); };
+      $("#ed-save").onclick = () => saveRow(ui.editRow);
+      const del = $("#ed-del");
+      if (del) del.onclick = () => {
+        pushUndo();
+        const r = S.schedule.splice(ui.editRow, 1)[0];
+        ui.editRow = null; invalidate(); render();
+        toast(`已刪除 ${r.plate} ${PD.m2t(r.out)} 的班次`);
+      };
+    }
+    // 車輛狀態
+    $("#veh-box").ontoggle = (e) => (ui.vehOpen = e.target.open);
+    const vhRead = () => ({ plate: $("#vh-plate").value, status: $("#vh-status").value, to: $("#vh-to").value, scope: $("#vh-scope").value });
+    const vhPreview = () => {
+      const v = vhRead();
+      ui.vehStatus = v.status; ui.vehTo = v.to; ui.vehScope = v.scope;
+      const box = $("#vh-preview");
+      if (!v.plate) { box.textContent = "選一台車。"; return; }
+      const trips = S.schedule.filter((r) => r.plate === v.plate && !r.off && r.out != null && (v.scope === "all" || r.out >= S.now));
+      let h = `${esc(v.plate)} 有 ${trips.length} 班${trips.length ? "（" + trips.map((r) => PD.m2t(r.out)).join("、") + "）" : ""}`;
+      h += v.to ? ` 會轉給 ${esc(v.to)}。` : trips.length ? " 會停開。" : "。";
+      if (v.to) {
+        const ov = PD.transferTrips(S.schedule, v.plate, v.to, S.now, v.scope).overlaps;
+        if (ov.length) h += `<br><span style="color:${COLOR.badS}">注意：和 ${esc(v.to)} 原有的班次時間重疊：${ov
+          .map((o) => `${PD.m2t(o.trip.out)} 對 ${PD.m2t(o.with.out)}–${o.with.back == null ? "不回站" : PD.m2t(o.with.back)}`).join("、")}</span>`;
+      }
+      if (!VSTAT[v.status].inside && slotOf(v.plate)) h += `<br>${esc(v.plate)} 會從 ${slotOf(v.plate)} 出場。`;
+      box.innerHTML = h;
+    };
+    $("#vh-plate").onchange = () => { ui.vehPlate = $("#vh-plate").value; render(); };
+    ["#vh-status", "#vh-to", "#vh-scope"].forEach((q) => ($(q).onchange = vhPreview));
+    vhPreview();
+    $("#vh-apply").onclick = () => { const v = vhRead(); setVehicle(v.plate, v.status, v.to, v.scope); };
+    p.querySelectorAll("[data-vok]").forEach((b) => (b.onclick = () => restoreVehicle(b.dataset.vok, false)));
+    p.querySelectorAll("[data-vback]").forEach((b) => (b.onclick = () => restoreVehicle(b.dataset.vback, true)));
+    p.querySelectorAll("[data-poff]").forEach((b) => (b.onclick = () => {
+      pushUndo();
+      const r = PD.setTripsOff(S.schedule, b.dataset.poff, S.now, "rest", true);
+      S.schedule = r.rows; invalidate(); render(); toast(`${b.dataset.poff} 的 ${r.count} 班已停開`);
+    }));
+    p.querySelectorAll("[data-pto]").forEach((b) => (b.onclick = () => {
+      // 表單預選這台車、沿用目前狀態，只要選轉給哪台
+      const pl = b.dataset.pto;
+      Object.assign(ui, { vehOpen: true, vehPlate: pl, vehStatus: vehStatus(pl), vehScope: "rest", vehTo: "" });
+      render();
+      toast(`請在「車輛狀態」選要轉給哪台車，再按「套用」`);
+    }));
     if (ui.offerGen) {
       $("#sc-gen2").onclick = generateLayout;
       $("#sc-nogen").onclick = () => { ui.offerGen = false; render(); };
@@ -545,6 +654,74 @@
     };
   };
 
+  /* ---------- 時刻表單筆編輯 ---------- */
+  function saveRow(idx) {
+    const plate = $("#ed-plate").value.trim();
+    const out = PD.t2m($("#ed-out").value);
+    let back = $("#ed-back").value ? PD.t2m($("#ed-back").value) : null;
+    if (!plate) { toast("請填車號"); return; }
+    if (out == null) { toast("請填出車時間"); return; }
+    if (back != null && back <= out) back += 1440; // 隔天回場
+    const old = idx === "new" ? {} : S.schedule[idx];
+    const row = Object.assign({}, old, { plate, out, back, route: $("#ed-route").value, note: $("#ed-note").value.trim() });
+    if ($("#ed-off").checked) row.off = true; else delete row.off;
+    if (old.plate && old.plate !== plate) delete row.from;
+    pushUndo();
+    if (idx === "new") S.schedule.push(row); else S.schedule[idx] = row;
+    ensureRoutes();
+    ui.editRow = null; invalidate(); render();
+    const warn = S.schedule.filter((r) => r !== row && r.plate === plate && !r.off && !row.off && PD.tripsOverlap(r, row));
+    toast(`已儲存 ${plate} ${PD.m2t(out)}${warn.length ? `；注意：和 ${plate} 其他 ${warn.length} 班時間重疊` : ""}`);
+  }
+
+  /* ---------- 車輛狀態：送廠、維修、停駛 ---------- */
+  function setVehicle(plate, status, to, scope) {
+    if (!plate) { toast("請選車號"); return; }
+    if (to === plate) { toast("不能轉給自己"); return; }
+    pushUndo();
+    const msg = [];
+    if (to) {
+      const r = PD.transferTrips(S.schedule, plate, to, S.now, scope);
+      S.schedule = r.rows;
+      msg.push(`${r.moved.length} 班轉給 ${to}`);
+      const n = new Set(r.overlaps.map((o) => o.trip)).size;
+      if (n) msg.push(`注意：${n} 班和 ${to} 原有班次時間重疊，請到時刻表調整`);
+    } else {
+      const r = PD.setTripsOff(S.schedule, plate, S.now, scope, true);
+      S.schedule = r.rows;
+      if (r.count) msg.push(`${r.count} 班停開`);
+    }
+    if (vehStatus(plate) !== status) S.vehicles[plate] = { status, since: S.now };
+    if (!VSTAT[status].inside) {
+      const sl = slotOf(plate);
+      if (sl) { delete S.occ[sl]; msg.push(`已從 ${sl} 出場`); }
+    }
+    ui.vehPlate = ""; ui.vehTo = ""; ui.selected = null;
+    invalidate(); render();
+    toast(`${plate} ${VSTAT[status].name}${msg.length ? "：" + msg.join("；") : ""}`);
+  }
+  function restoreVehicle(plate, takeBack) {
+    pushUndo();
+    const r = PD.setTripsOff(S.schedule, plate, S.now, "rest", false);
+    S.schedule = r.rows;
+    let back = 0;
+    if (takeBack) {
+      S.schedule = S.schedule.map((x) => {
+        if (x.from !== plate || x.off || x.out < S.now) return x;
+        back++;
+        const n = Object.assign({}, x, { plate, note: (x.note || "").split("；").filter((s) => s !== `代 ${plate}`).join("；") });
+        delete n.from;
+        return n;
+      });
+    }
+    delete S.vehicles[plate];
+    invalidate(); render();
+    const parts = [];
+    if (r.count) parts.push(`${r.count} 班恢復出車`);
+    if (back) parts.push(`收回 ${back} 班`);
+    toast(`${plate} 恢復正常${parts.length ? "：" + parts.join("、") : ""}${slotOf(plate) ? "" : "（還不在場內，回場時用「入庫建議」）"}`);
+  }
+
   /* 時刻表裡出現、但路線清單沒有的名稱，自動加進清單 */
   function ensureRoutes() {
     const names = new Set(S.routes.map((r) => r.name));
@@ -567,6 +744,7 @@
   function setSchedule(rows, errors) {
     S.schedule = rows;
     ensureRoutes();
+    ui.editRow = null;
     ui.offerGen = rows.length > 0;
     invalidate(); render();
     toast(`已匯入 ${rows.length} 班次${errors && errors.length ? `，${errors.length} 行有問題（見主控台）` : ""}`);
@@ -715,7 +893,8 @@
   /* ---------- 依班表產生停車配置（收班後全部回場） ---------- */
   function generateLayout() {
     if (!S.schedule.length) { toast("時刻表是空的，請先匯入"); return; }
-    const r = PD.layoutFromSchedule(depot, S.schedule, { washRes: S.washRes });
+    const shop = Object.keys(S.vehicles).filter((p) => vehStatus(p) === "shop");
+    const r = PD.layoutFromSchedule(depot, S.schedule, { washRes: S.washRes, exclude: shop });
     const placed = new Set(Object.values(r.occ).filter(Boolean));
     const dropped = [...inDepot()].filter((p) => !placed.has(p) && !r.plates.includes(p));
     pushUndo();
@@ -1058,6 +1237,7 @@
       const u = undoStack.pop();
       if (!u) return;
       Object.assign(S, JSON.parse(u));
+      ui.editRow = null;
       invalidate(); render(); toast("已復原");
     };
     $("#btn-share").onclick = openShare;

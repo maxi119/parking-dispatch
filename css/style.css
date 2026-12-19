@@ -126,3 +126,10 @@ td.lv-bad::before { content: "●"; color: #dc2626; }
 .route-chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 
 .site-footer { text-align: center; color: #94a3b8; font-size: 12px; padding: 4px 12px 16px; }
+
+/* 時刻表：可點選編輯、停開 */
+table.sched tr[data-ed] { cursor: pointer; }
+table.sched tr[data-ed]:hover td { background: #f1f5f9; }
+table.sched tr.off td { color: #94a3b8; text-decoration: line-through; }
+table.sched tr.off td:last-child { text-decoration: none; }
+table.sched tr.editing td { background: #e0f2fe; }

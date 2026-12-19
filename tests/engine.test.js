@@ -176,4 +176,38 @@ test("依班表產生停車配置：全部排入、時間在第一班前", () =>
   assert.strictEqual(Object.keys(r2.occ).length, 36);
 });
 
+test("停開與轉班：送廠的車班次轉給別台", () => {
+  const sc = [
+    { plate: "312", out: T("06:00"), back: T("09:00"), route: "路線 1", note: "" },
+    { plate: "312", out: T("13:00"), back: T("15:00"), route: "路線 2", note: "" },
+    { plate: "330", out: T("08:00"), back: T("10:00"), route: "路線 3", note: "" },
+  ];
+  // 10:00 之後的班轉給 330：只轉 13:00 那班，沒有重疊
+  let r = PD.transferTrips(sc, "312", "330", T("10:00"), "rest");
+  assert.strictEqual(r.moved.length, 1);
+  assert.strictEqual(r.overlaps.length, 0);
+  assert.strictEqual(r.rows[1].plate, "330");
+  assert.strictEqual(r.rows[1].from, "312");
+  assert.strictEqual(sc[1].plate, "312"); // 原本的不變
+  assert.strictEqual(PD.nextDep(r.rows, "330", T("10:30")), T("13:00"));
+  // 全部轉：06:00–09:00 和 330 的 08:00–10:00 重疊
+  r = PD.transferTrips(sc, "312", "330", T("10:00"), "all");
+  assert.strictEqual(r.moved.length, 2);
+  assert.strictEqual(r.overlaps.length, 1);
+  // 停開：引擎當成沒有班次，排到最深處
+  const off = PD.setTripsOff(sc, "312", 0, "all", true);
+  assert.strictEqual(off.count, 2);
+  assert.strictEqual(PD.nextDep(off.rows, "312", T("05:00")), Infinity);
+  assert.ok(!PD.toCSV(off.rows).includes("312"));
+  const sim = PD.simulate(depot, { occ: { "B1-01": "312", "C1": "330" }, schedule: off.rows, washing: false, washRes: null }, T("05:00"));
+  assert.strictEqual(sim.sum.departures, 1); // 只有 330
+  // 恢復
+  const on = PD.setTripsOff(off.rows, "312", 0, "all", false);
+  assert.strictEqual(on.count, 2);
+  assert.strictEqual(PD.nextDep(on.rows, "312", T("05:00")), T("06:00"));
+  // 產生配置時排除送廠的車
+  const lay = PD.layoutFromSchedule(depot, sc, { exclude: ["312"] });
+  assert.deepStrictEqual(Object.values(lay.occ), ["330"]);
+});
+
 console.log(`\n全部 ${passed} 項通過`);
