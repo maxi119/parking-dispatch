@@ -340,4 +340,34 @@ test("下午出車率高：洗車區可以清空，預約洗車不影響出車",
   }
 });
 
+test("休班的車（今天沒有班次）排進洗車區，當天沒有洗車時段", () => {
+  const schedule = PD.demoSchedule(7);
+  const plates = PD.platesOf(schedule).concat(["901", "902"]); // 901、902 今天休班
+  // 入庫建議：休班車第一名是洗車區
+  const r = PD.suggest(depot, { occ: {}, schedule, washing: false, washRes: null }, "901", T("20:00"));
+  assert.strictEqual(depot.slots[r.list[0].slot].zoneType, "wash");
+  assert.ok(r.list[0].reasons.some((x) => x.t.includes("休班")));
+  // 整場重排：36 台裡 2 台休班 → 休班車在洗車區、不增加衝突（擠掉 2 台有班的車，36 格剛好）
+  const all = plates.filter((p) => p !== "335" && p !== "336");
+  const dm = PD.depMapAt(schedule, all, T("04:30"));
+  const lay = PD.rearrange(depot, all, dm, {});
+  assert.strictEqual(lay.unplaced.length, 0);
+  const slotOf = (p) => Object.keys(lay.occ).find((id) => lay.occ[id] === p);
+  assert.strictEqual(depot.slots[slotOf("901")].zoneType, "wash");
+  assert.strictEqual(depot.slots[slotOf("902")].zoneType, "wash");
+  assert.strictEqual(PD.evaluate(depot, lay.occ, dm).conflicts, 0);
+  // 模擬：休班車在洗車區 → 沒有洗車時段
+  const sim = PD.simulate(depot, { occ: lay.occ, schedule, washing: false, washRes: null }, T("04:30"));
+  assert.deepStrictEqual(sim.idleInWash.sort(), ["901", "902"]);
+  assert.strictEqual(sim.washWindows.length, 0);
+  assert.strictEqual(sim.sum.conflicts, 0);
+  // 有預約洗車時，休班車不建議停洗車區
+  const r2 = PD.suggest(depot, { occ: {}, schedule, washing: false, washRes: { from: T("13:00"), to: T("15:00") } }, "901", T("10:00"));
+  assert.notStrictEqual(depot.slots[r2.list[0].slot].zoneType, "wash");
+  // 停駛（班次停開）也算休班
+  const off = PD.setTripsOff(schedule, "301", 0, "all", true).rows;
+  const r3 = PD.suggest(depot, { occ: {}, schedule: off, washing: false, washRes: null }, "301", T("20:00"));
+  assert.strictEqual(depot.slots[r3.list[0].slot].zoneType, "wash");
+});
+
 console.log(`\n全部 ${passed} 項通過`);

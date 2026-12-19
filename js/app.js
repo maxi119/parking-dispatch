@@ -191,7 +191,7 @@
       if (plate) {
         const late = view.overdue && view.overdue.has(plate);
         const vs = vehStatus(plate);
-        const dep = vs ? VSTAT[vs].short : late ? (narrow ? "逾時" : "應已出車") : r && isFinite(r.dep) ? PD.m2t(r.dep) : "—";
+        const dep = vs ? VSTAT[vs].short : late ? (narrow ? "逾時" : "應已出車") : r && isFinite(r.dep) ? PD.m2t(r.dep) : "休班";
         const depColor = vs ? COLOR.slowS : late ? COLOR.badS : COLOR.muted;
         if (narrow) {
           el("text", { x: cx, y: s.y + s.h / 2 - 4, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: COLOR.text, "font-family": font }, g, plate);
@@ -294,7 +294,7 @@
     let status;
     const vs = vehStatus(ui.selected);
     if (vs) status = `<span style="color:${COLOR.slowS}">${VSTAT[vs].name}中，不排班</span>`;
-    else if (!isFinite(r.dep)) status = "時刻表沒有這台車";
+    else if (!isFinite(r.dep)) status = `今天休班（時刻表沒有班次）${depot.slots[r.slot].zoneType === "wash" ? "，停洗車區不影響其他車" : "，建議停洗車區"}`;
     else if (!r.ok) status = `<span style="color:${COLOR.badS}">出車時會被 ${r.blockers.map((b) => `${esc(b.plate)}（${b.slot}）`).join("、")} 擋住，需移車 ${r.blockers.length} 次</span>`;
     else if (r.cost > 1) status = `<span style="color:${COLOR.slowS}">出車要${r.via}（來回 ${r.cost} 次）</span>`;
     else status = `<span style="color:${COLOR.okS}">直出</span>`;
@@ -651,7 +651,7 @@
         <div class="card"><b>收班後（隔天早上出車）</b>：會被擋 ${sim.night.before.conflicts} 台、需移車 ${sim.night.before.moves} 次、斜出 ${sim.night.before.slow}
           ${sim.night.occ ? `<br>→ 晚上整場重排（移動 ${sim.night.moved} 台）後：會被擋 ${sim.night.after.conflicts} 台、需移車 ${sim.night.after.moves} 次、斜出 ${sim.night.after.slow}
           <div class="row"><button id="sim-night">套用收班後的重排結果</button></div>` : ""}</div>
-        <div class="muted">可洗車時段（至少 ${depot.washSlots.length} 台在外、30 分鐘以上）：${sim.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to)).join("、") || "無"}</div>
+        <div class="muted">可洗車時段（至少 ${depot.washSlots.length} 台在外、30 分鐘以上）：${sim.idleInWash && sim.idleInWash.length ? `無（休班車停在洗車區，今天不洗車）` : sim.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to)).join("、") || "無"}</div>
         <div class="row"><label><input type="checkbox" id="sim-only" ${ui.simOnly ? "checked" : ""}> 只看有問題的</label><span class="muted">點一列可以回放當時的停車狀況；勾選時，播放也只停在有問題的事件</span></div>
         <div class="scroll"><table><tr><th>時間</th><th>事件</th></tr>${sim.log
           .map((e, i) => (ui.simOnly && e.lv === "ok" ? "" :
@@ -1148,8 +1148,11 @@
 
   tabs.wash = function (p) {
     const inWash = depot.washSlots.filter((id) => S.occ[id]);
+    const idleWash = inWash.filter((id) => !PD.tripsOf(S.schedule, S.occ[id]).length);
     const wr = S.washRes;
     p.innerHTML = `<h3>洗車區</h3>
+      ${idleWash.length ? `<div class="card" style="color:${COLOR.slowS}"><b>今天有 ${idleWash.length} 台休班車停在洗車區</b>：${idleWash.map((id) => `${esc(S.occ[id])}（${id}）`).join("、")}。
+        休班車停這裡不影響其他車出入，今天就不安排洗車；真的要洗，先按下面「自動移到其他車位」。</div>` : ""}
       <div class="card">目前狀態：<b>${S.washing ? "洗車中（不能停車）" : "可停車"}</b>
         <div class="row"><button id="w-toggle" class="primary">${S.washing ? "洗車結束，開放停車" : "開始洗車"}</button></div></div>
       ${inWash.length ? `<div class="card"><b>洗車區有 ${inWash.length} 台車</b>：${inWash.map((id) => `${esc(S.occ[id])}（${id}）`).join("、")}
@@ -1162,7 +1165,7 @@
       <h3>可以洗車的時段</h3>
       <div class="muted">晚上全部回場時洗車區一定要停車。洗車要排在至少 ${depot.washSlots.length} 台車在外面的時段。</div>
       <div class="row"><button id="w-calc">依時刻表計算</button></div>
-      <div id="w-result">${sim ? sim.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to)).join("、") || "無" : ""}</div>`;
+      <div id="w-result">${sim ? (sim.idleInWash && sim.idleInWash.length ? `無（休班車 ${sim.idleInWash.map(esc).join("、")} 停在洗車區，今天不洗車）` : sim.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to)).join("、") || "無") : ""}</div>`;
     $("#w-toggle").onclick = () => {
       pushUndo();
       S.washing = !S.washing;
