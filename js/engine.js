@@ -4,7 +4,7 @@
   "use strict";
   const PD = (root.PD = root.PD || {});
 
-  PD.WEIGHTS = { conflict: 100, move: 50, slow: 10, soft: 3, staging: 30, wash: 6, washRes: 60, depth: 4, relocate: 20 };
+  PD.WEIGHTS = { conflict: 100, move: 50, slow: 10, soft: 3, staging: 30, wash: 6, idleWash: 30, washRes: 60, depth: 4, relocate: 20 };
 
   /* ---------- 時間 ---------- */
   PD.t2m = function (s) {
@@ -286,7 +286,9 @@
       const s = depot.slots[id];
       if (s.zoneType === "staging") c += W.staging;
       if (s.zoneType === "wash") {
-        c += W.wash;
+        // 休班（今天沒有班次）的車停洗車區：不影響其他車出入；有預約洗車時就不鼓勵
+        if (!isFinite(depMap[occ[id]]) && !(opts && opts.washRes)) c -= W.idleWash;
+        else c += W.wash;
         if (opts && opts.washing) c += 1000;
         if (opts && opts.washRes && depMap[occ[id]] > opts.washRes.from) c += W.washRes;
       }
@@ -338,15 +340,22 @@
         score += W.staging;
         reasons.push({ lv: "warn", t: "出口待發位：會擋住 B 區進出，必須比 B 區的車都早出" });
       }
+      const idle = !isFinite(dep); // 休班：今天沒有班次
+      const washResOn = opts.washRes && dep > opts.washRes.from && (opts.now || 0) < opts.washRes.to;
       if (s.zoneType === "wash") {
-        score += W.wash;
-        if (opts.washRes && dep > opts.washRes.from && (opts.now || 0) < opts.washRes.to) {
-          score += W.washRes;
-          reasons.push({ lv: "bad", t: `預約洗車 ${PD.m2t(opts.washRes.from)} 前不會開走，到時要移車` });
-        } else reasons.push({ lv: "info", t: "停在洗車區（洗車前要清空）" });
+        if (idle && !washResOn) {
+          score -= W.idleWash;
+          reasons.push({ lv: "ok", t: "休班車停洗車區：不影響其他車出入（今天就不能洗車）" });
+        } else {
+          score += W.wash;
+          if (washResOn) {
+            score += W.washRes;
+            reasons.push({ lv: "bad", t: `預約洗車 ${PD.m2t(opts.washRes.from)} 前不會開走，到時要移車` });
+          } else reasons.push({ lv: "info", t: "停在洗車區（洗車前要清空）" });
+        }
       }
       if (me.ok && me.soft) reasons.push({ lv: "warn", t: "B 區快滿，進出比較慢" });
-      if (s.zoneType !== "staging") score += Math.abs(s.depth - desired) * W.depth;
+      if (s.zoneType !== "staging" && !(idle && s.zoneType === "wash")) score += Math.abs(s.depth - desired) * W.depth;
       if (me.ok && me.cost === 1 && !harm) reasons.unshift({ lv: "ok", t: "不擋別台、不被擋，直出" });
 
       out.push({ slot: id, score: Math.round(score * 10) / 10, reasons, me });
@@ -551,9 +560,11 @@
       timeline.push({ t: e.t, out: all.size - inCount() });
     }
 
-    /* 可洗車時段：在外面的車 ≥ 洗車區車位數，且持續 30 分鐘以上 */
+    /* 可洗車時段：在外面的車 ≥ 洗車區車位數，且持續 30 分鐘以上。
+       休班的車停在洗車區時，當天就不安排洗車 */
     const need = depot.washSlots.length;
     const washWindows = [];
+    const idleInWash = depot.washSlots.map((id) => st.occ[id]).filter((p) => p && !PD.tripsOf(st.schedule, p).length);
     let start = null;
     for (let i = 0; i < timeline.length; i++) {
       const okNow = timeline[i].out >= need;
@@ -564,6 +575,7 @@
       }
     }
     if (start != null && tEnd - start >= 30) washWindows.push({ from: start, to: tEnd });
+    if (idleInWash.length) washWindows.length = 0;
 
     /* 收班後：依隔天出車檢查，並試算整場重排的效果 */
     const plates = Object.values(occ).filter(Boolean);
@@ -578,6 +590,6 @@
       moved: re.unplaced.length ? 0 : re.moved.length,
     };
 
-    return { t0, tEnd, washing, startOcc: Object.assign({}, st.occ), log, sum, washWindows, finalOcc: occ, night: night2 };
+    return { t0, tEnd, washing, startOcc: Object.assign({}, st.occ), log, sum, washWindows, idleInWash, finalOcc: occ, night: night2 };
   };
 })(typeof window !== "undefined" ? window : globalThis);
