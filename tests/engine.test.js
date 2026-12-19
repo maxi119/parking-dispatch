@@ -120,6 +120,26 @@ test("時間與 CSV", () => {
   assert.deepStrictEqual(back.rows, r.rows);
 });
 
+test("路線：CSV 依標題對欄位，沒標題時預設 車號,出車,回場,路線,備註", () => {
+  let r = PD.parseCSV("車號,路線,出車時間,回場時間\n301,路線 2,06:10,09:40");
+  assert.deepStrictEqual(r.rows[0], { plate: "301", out: T("06:10"), back: T("09:40"), route: "路線 2", note: "" });
+  r = PD.parseCSV("301,06:10,,路線 3,連班");
+  assert.deepStrictEqual(r.rows[0], { plate: "301", out: T("06:10"), back: null, route: "路線 3", note: "連班" });
+  const csv = PD.toCSV(r.rows);
+  assert.ok(csv.startsWith("車號,出車時間,回場時間,路線,備註"));
+  assert.deepStrictEqual(PD.parseCSV(csv).rows, r.rows);
+});
+
+test("路線：下一個班次", () => {
+  const sc = [
+    { plate: "301", out: T("06:00"), back: T("09:00"), route: "路線 1" },
+    { plate: "301", out: T("10:00"), back: T("12:00"), route: "路線 4" },
+  ];
+  assert.strictEqual(PD.nextTrip(sc, "301", T("09:30")).route, "路線 4");
+  assert.strictEqual(PD.nextTrip(sc, "301", T("13:00")).route, "路線 1"); // 明天第一班
+  assert.strictEqual(PD.nextTrip(sc, "301", T("07:00"), true).route, "路線 1"); // 應已出車：正在跑的班次
+});
+
 test("範例資料：晚上 36 台全部排進去", () => {
   const schedule = PD.demoSchedule(7);
   const plates = PD.platesOf(schedule);

@@ -33,6 +33,7 @@
       depotCfg: PD.clone(PD.DEFAULT_DEPOT),
       schedule: PD.demoSchedule(7),
       occ: {}, now: PD.t2m("04:30"), washing: false, washRes: null,
+      routes: PD.clone(PD.DEFAULT_ROUTES),
     };
     depot = PD.buildDepot(st.depotCfg);
     const plates = PD.platesOf(st.schedule);
@@ -53,6 +54,7 @@
   }
   /* 總站的預設配置更新時，舊存檔換成新配置（車位編號不變，停車狀態保留） */
   function upgradeDepot(st) {
+    if (!st.routes) st.routes = PD.clone(PD.DEFAULT_ROUTES);
     const cfg = st.depotCfg, def = PD.DEFAULT_DEPOT;
     if (cfg && cfg.id === def.id && (cfg.version || 1) < def.version) {
       st.depotCfg = PD.clone(def);
@@ -88,7 +90,9 @@
     const plates = Object.values(occ).filter(Boolean);
     const dm = PD.depMapAt(S.schedule, plates, t);
     const overdue = new Set(plates.filter((p) => PD.isOverdue(S.schedule, p, t)));
-    return { occ, t, dm, overdue, ev: PD.evaluate(depot, occ, dm) };
+    const route = {};
+    for (const p of plates) { const tr = PD.nextTrip(S.schedule, p, t, true); route[p] = tr && tr.route ? tr.route : ""; }
+    return { occ, t, dm, overdue, route, ev: PD.evaluate(depot, occ, dm) };
   }
 
   function toast(msg) {
@@ -164,16 +168,23 @@
       if (hl.has(id)) { st = COLOR.badS; sw = 3.5; }
       if (replaySlot === id) { st = COLOR.sel; sw = 3.5; }
       el("rect", { x: s.x, y: s.y, width: s.w, height: s.h, rx: 4, fill, stroke: st, "stroke-width": sw, "stroke-dasharray": dash }, g);
+      const rc = plate && view.route ? routeColor(view.route[plate]) : null;
+      if (rc) {
+        el("rect", { x: s.x + 3, y: s.y + 3, width: s.w - 6, height: 6, rx: 2, fill: rc }, g);
+        el("title", {}, g, `${plate}　下一班：${view.route[plate]}`);
+      }
 
       const cx = s.x + s.w / 2, narrow = s.w < 60;
       if (plate) {
-        const dep = view.overdue && view.overdue.has(plate) ? "應已出車" : r && isFinite(r.dep) ? PD.m2t(r.dep) : "—";
+        const late = view.overdue && view.overdue.has(plate);
+        const dep = late ? (narrow ? "逾時" : "應已出車") : r && isFinite(r.dep) ? PD.m2t(r.dep) : "—";
+        const depColor = late ? COLOR.badS : COLOR.muted;
         if (narrow) {
           el("text", { x: cx, y: s.y + s.h / 2 - 4, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: COLOR.text, "font-family": font }, g, plate);
-          el("text", { x: cx, y: s.y + s.h / 2 + 12, "text-anchor": "middle", "font-size": 9.5, fill: COLOR.muted, "font-family": font }, g, dep);
+          el("text", { x: cx, y: s.y + s.h / 2 + 12, "text-anchor": "middle", "font-size": 9.5, fill: depColor, "font-weight": late ? 700 : 400, "font-family": font }, g, dep);
         } else {
           el("text", { x: cx, y: s.y + s.h / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: COLOR.text, "font-family": font }, g)
-            .innerHTML = `<tspan font-weight="700">${esc(plate)}</tspan><tspan fill="${COLOR.muted}" font-size="11">  → ${esc(dep)}</tspan>`;
+            .innerHTML = `<tspan font-weight="700">${esc(plate)}</tspan><tspan fill="${depColor}" font-size="11">  → ${esc(dep)}</tspan>`;
         }
       } else {
         el("text", { x: cx, y: s.y + (narrow ? s.h - 6 : s.h / 2 + 4), "text-anchor": "middle", "font-size": narrow ? 9 : 11, fill: "#94a3b8", "font-family": font }, g,
@@ -251,7 +262,7 @@
     box.innerHTML = `<div class="card">
       <b style="font-size:16px">${esc(ui.selected)}</b>
       <span>車位 <b>${r.slot}</b></span>
-      <span>下次出車 <b>${PD.m2t(r.dep)}</b></span>
+      <span>下次出車 <b>${PD.m2t(r.dep)}</b>${view.route[ui.selected] ? ` ${routeChip(view.route[ui.selected])}` : ""}</span>
       <span>${status}</span>
       <span class="row" style="margin:0">
         <button id="sel-move" class="${ui.moveMode ? "primary" : ""}">${ui.moveMode ? "點一個空位…" : "移動"}</button>
@@ -324,7 +335,7 @@
     const sg = ui.suggestion;
     if (sg) {
       h += `<h3 style="margin-top:14px">${esc(sg.plate)} 的建議車位</h3>
-        <div class="muted">下次出車 ${PD.m2t(sg.dep)}。點卡片在圖上標出位置；也可以直接點圖上的空位停入。</div>`;
+        <div class="muted">下次出車 ${PD.m2t(sg.dep)}${sg.route ? " " + routeChip(sg.route) : ""}。點卡片在圖上標出位置；也可以直接點圖上的空位停入。</div>`;
       if (!sg.list.length) h += `<div class="card" style="color:${COLOR.badS}">沒有空位</div>`;
       sg.list.slice(0, 3).forEach((x, i) => {
         h += `<div class="card ${ui.hoverSlot === x.slot ? "hl" : ""}" data-hover="${x.slot}">
@@ -356,6 +367,8 @@
       const old = slotOf(plate);
       if (old) delete occ[old];
       ui.suggestion = PD.suggest(depot, Object.assign({}, S, { occ }), plate, ui.arrTime);
+      const nt = PD.nextTrip(S.schedule, plate, ui.arrTime);
+      ui.suggestion.route = nt && nt.route ? nt.route : "";
       ui.selected = null;
       render();
     };
@@ -457,27 +470,42 @@
 
   tabs.schedule = function (p) {
     const plates = PD.platesOf(S.schedule);
-    const rows = S.schedule.slice().sort((a, b) => a.plate.localeCompare(b.plate) || a.out - b.out);
+    const f = ui.routeFilter || "";
+    const rows = S.schedule
+      .filter((r) => !f || (r.route || "") === f)
+      .sort((a, b) => a.plate.localeCompare(b.plate) || a.out - b.out);
+    const count = (name) => S.schedule.filter((r) => (r.route || "") === name).length;
+    const noRoute = count("");
     p.innerHTML = `<h3>出車時刻表</h3>
-      <div class="muted">${plates.length} 台車、${S.schedule.length} 班次。格式：車號,出車時間,回場時間,備註；回場空白代表連班不回站。</div>
+      <div class="muted">${plates.length} 台車、${S.schedule.length} 班次。格式：車號,出車時間,回場時間,路線,備註；回場空白代表連班不回站。有標題列時依標題對欄位，順序可以不同。</div>
       <div class="row">
         <button id="sc-import">匯入 CSV 檔</button>
         <button id="sc-export">匯出 CSV</button>
         <button id="sc-demo">產生範例資料</button>
       </div>
       <details><summary>從 Excel 貼上</summary>
-        <textarea id="sc-paste" rows="6" placeholder="車號	出車時間	回場時間	備註&#10;301	06:10	09:40"></textarea>
+        <textarea id="sc-paste" rows="6" placeholder="車號	出車時間	回場時間	路線	備註&#10;301	06:10	09:40	路線 1"></textarea>
         <div class="row"><button id="sc-apply" class="primary">取代時刻表</button><button id="sc-append">加到時刻表後面</button></div>
       </details>
-      <div class="scroll" style="margin-top:8px"><table><tr><th>車號</th><th>出車</th><th>回場</th><th>備註</th><th>狀態</th></tr>${rows
+      <details ${ui.routeEdit ? "open" : ""} id="rt-box"><summary>路線（${S.routes.length} 條）：名稱與顏色</summary>
+        <table><tr><th>顏色</th><th>名稱</th><th>班次</th></tr>${S.routes
+          .map((r, i) => `<tr><td><input type="color" data-rc="${i}" value="${r.color}"></td>
+            <td><input data-rn="${i}" value="${esc(r.name)}" size="10"></td><td>${count(r.name)}</td></tr>`).join("")}</table>
+        <div class="row"><button id="rt-add">新增路線</button><span class="muted">改名稱時，時刻表裡的路線會一起改</span></div>
+      </details>
+      <div class="row"><label>篩選路線 <select id="sc-filter"><option value="">全部</option>${S.routes
+        .map((r) => `<option value="${esc(r.name)}" ${f === r.name ? "selected" : ""}>${esc(r.name)}（${count(r.name)}）</option>`).join("")}
+        ${noRoute ? `<option value="" disabled>未填路線 ${noRoute} 班</option>` : ""}</select></label></div>
+      <div class="scroll" style="margin-top:8px"><table><tr><th>車號</th><th>出車</th><th>回場</th><th>路線</th><th>備註</th><th>狀態</th></tr>${rows
         .map((r) => {
           const state = r.out <= S.now && (r.back == null || r.back > S.now) ? "出車中" : r.out > S.now ? "" : "已完成";
-          return `<tr><td>${esc(r.plate)}</td><td>${PD.m2t(r.out)}</td><td>${r.back == null ? "—" : PD.m2t(r.back)}</td><td>${esc(r.note || "")}</td><td class="muted">${state}</td></tr>`;
+          return `<tr><td>${esc(r.plate)}</td><td>${PD.m2t(r.out)}</td><td>${r.back == null ? "—" : PD.m2t(r.back)}</td><td>${r.route ? routeChip(r.route) : ""}</td><td>${esc(r.note || "")}</td><td class="muted">${state}</td></tr>`;
         }).join("")}</table></div>`;
     $("#sc-import").onclick = () => $("#file-csv").click();
-    $("#sc-export").onclick = () => download("時刻表.csv", "﻿" + PD.toCSV(S.schedule), "text/csv");
+    $("#sc-export").onclick = () => download("時刻表.csv", "\uFEFF" + PD.toCSV(S.schedule), "text/csv");
     $("#sc-demo").onclick = () => {
       S.schedule = PD.demoSchedule(Math.floor(Math.random() * 1e6));
+      ensureRoutes();
       invalidate(); render(); toast("已產生新的範例時刻表（場內停法未變，可按「整場重排」）");
     };
     const apply = (append) => {
@@ -487,10 +515,48 @@
     };
     $("#sc-apply").onclick = () => apply(false);
     $("#sc-append").onclick = () => apply(true);
+    $("#sc-filter").onchange = (e) => { ui.routeFilter = e.target.value; render(); };
+    $("#rt-box").ontoggle = (e) => (ui.routeEdit = e.target.open);
+    p.querySelectorAll("[data-rc]").forEach((inp) => (inp.onchange = () => {
+      S.routes[+inp.dataset.rc].color = inp.value; render();
+    }));
+    p.querySelectorAll("[data-rn]").forEach((inp) => (inp.onchange = () => {
+      const r = S.routes[+inp.dataset.rn], name = inp.value.trim();
+      if (!name || S.routes.some((x) => x !== r && x.name === name)) { toast("名稱不能空白或重複"); render(); return; }
+      S.schedule.forEach((row) => { if (row.route === r.name) row.route = name; });
+      if (ui.routeFilter === r.name) ui.routeFilter = name;
+      r.name = name; invalidate(); render();
+    }));
+    $("#rt-add").onclick = () => {
+      let k = S.routes.length + 1;
+      while (S.routes.some((x) => x.name === "路線 " + k)) k++;
+      S.routes.push({ name: "路線 " + k, color: PD.ROUTE_COLORS[S.routes.length % PD.ROUTE_COLORS.length] });
+      ui.routeEdit = true; render();
+    };
   };
+
+  /* 時刻表裡出現、但路線清單沒有的名稱，自動加進清單 */
+  function ensureRoutes() {
+    const names = new Set(S.routes.map((r) => r.name));
+    for (const row of S.schedule) {
+      if (row.route && !names.has(row.route)) {
+        S.routes.push({ name: row.route, color: PD.ROUTE_COLORS[S.routes.length % PD.ROUTE_COLORS.length] });
+        names.add(row.route);
+      }
+    }
+  }
+  function routeColor(name) {
+    const r = name && S.routes.find((x) => x.name === name);
+    return r ? r.color : null;
+  }
+  function routeChip(name) {
+    const c = routeColor(name) || "#94a3b8";
+    return `<span class="route-chip" style="border-color:${c};color:${c}"><i style="background:${c}"></i>${esc(name)}</span>`;
+  }
 
   function setSchedule(rows, errors) {
     S.schedule = rows;
+    ensureRoutes();
     invalidate(); render();
     toast(`已匯入 ${rows.length} 班次${errors && errors.length ? `，${errors.length} 行有問題（見主控台）` : ""}`);
     if (errors && errors.length) console.warn(errors.join("\n"));
@@ -664,7 +730,8 @@
       const p = occ[id];
       if (!p) return `${id.replace(/^B\d-/, "")} 空`;
       const r = ev.byPlate[p];
-      return `${id.replace(/^B\d-/, "")} ${p}(${r && isFinite(r.dep) ? PD.m2t(r.dep) : "—"})`;
+      const rt = view.route[p] ? " " + view.route[p] : "";
+      return `${id.replace(/^B\d-/, "")} ${p}(${r && isFinite(r.dep) ? PD.m2t(r.dep) : "—"}${rt})`;
     };
     const lines = [`【${depot.name} 停車配置】${PD.m2t(view.t)}${S.washing ? "（洗車中）" : ""}`];
     for (const z of depot.cfg.zones) {
@@ -906,6 +973,8 @@
     renderHeader(view);
     drawMap($("#map"), view);
     renderSelection(view);
+    $("#route-legend").innerHTML = S.routes.length
+      ? `<span class="muted">車位上方色帶＝下一班路線：</span>` + S.routes.map((r) => routeChip(r.name)).join("") : "";
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === ui.tab));
     const panel = $("#panel");
     const sc0 = panel.querySelector(".scroll");

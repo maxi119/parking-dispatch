@@ -20,12 +20,14 @@
     const rows = [];
     for (let i = 1; i <= (count || 36); i++) {
       const plate = String(300 + i);
+      const main = "路線 " + (((i - 1) % 5) + 1); // 每台車大多跑固定路線
       let out = r5(R(330, 540));
       for (let n = 1; ; n++) {
         const back = Math.min(r5(out + R(80, 220)), 1380);
         const last = n >= 4 || back >= R(1020, 1200);
         const chain = !last && rnd() < 0.25;
-        rows.push({ plate, out, back: chain ? null : back, note: chain ? "連班不回站" : "" });
+        const route = rnd() < 0.15 ? "路線 " + R(1, 5) : main;
+        rows.push({ plate, out, back: chain ? null : back, route, note: chain ? "連班不回站" : "" });
         if (last) break;
         out = chain ? back + 10 : r5(back + R(30, 180));
       }

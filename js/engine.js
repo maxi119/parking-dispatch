@@ -48,33 +48,68 @@
     return m;
   };
 
+  /* 路線：預設 5 條，名稱與顏色可在「時刻表」分頁修改 */
+  PD.DEFAULT_ROUTES = [
+    { name: "路線 1", color: "#2563eb" },
+    { name: "路線 2", color: "#c026d3" },
+    { name: "路線 3", color: "#0891b2" },
+    { name: "路線 4", color: "#7c3aed" },
+    { name: "路線 5", color: "#475569" },
+  ];
+  PD.ROUTE_COLORS = ["#2563eb", "#c026d3", "#0891b2", "#7c3aed", "#475569", "#be185d", "#0369a1", "#4d7c0f"];
+
+  /* 下一個要出車的班次（含路線）；應已出車的車回傳正在跑的班次 */
+  PD.nextTrip = function (schedule, plate, t, overdueAsCurrent) {
+    const trips = PD.tripsOf(schedule, plate);
+    if (!trips.length) return null;
+    if (overdueAsCurrent && PD.isOverdue(schedule, plate, t)) {
+      let last = null;
+      for (const r of trips) if (r.out < t) last = r;
+      return last;
+    }
+    for (const r of trips) if (r.out >= t) return r;
+    return trips[0];
+  };
+
+  /* CSV／Excel 貼上：有標題列時依標題對欄位，沒有時預設「車號,出車,回場,路線,備註」 */
   PD.parseCSV = function (text) {
     const rows = [], errors = [];
-    const lines = String(text).replace(/^﻿/, "").split(/\r?\n/);
+    const lines = String(text).replace(/^\uFEFF/, "").split(/\r?\n/);
+    let col = { plate: 0, out: 1, back: 2, route: 3, note: 4 };
+    let seenData = false;
     lines.forEach((line, i) => {
       if (!line.trim() || line.trim().startsWith("#")) return;
       const cells = line.split(line.includes("\t") ? "\t" : ",").map((c) => c.trim().replace(/^"|"$/g, ""));
-      const plate = cells[0];
-      const out = PD.t2m(cells[1]);
-      const back = PD.t2m(cells[2]);
-      if (!plate) return;
-      if (out == null) {
-        if (rows.length === 0 && errors.length === 0) return; // 標題列
-        errors.push(`第 ${i + 1} 行：出車時間「${cells[1] || ""}」看不懂`);
+      if (!seenData && PD.t2m(cells[1]) == null && cells.some((c) => /車號|車輛|出車/.test(c))) {
+        const find = (re) => cells.findIndex((c) => re.test(c));
+        col = { plate: find(/車號|車輛/), out: find(/出車|出發/), back: find(/回場|回站|回庫/), route: find(/路線/), note: find(/備註|說明/) };
+        if (col.plate < 0) col.plate = 0;
+        if (col.out < 0) col.out = 1;
         return;
       }
-      if (cells[2] && back == null) errors.push(`第 ${i + 1} 行：回場時間「${cells[2]}」看不懂，當作不回站`);
-      rows.push({ plate, out, back, note: cells[3] || "" });
+      const get = (k) => (col[k] >= 0 ? cells[col[k]] || "" : "");
+      const plate = get("plate");
+      if (!plate) return;
+      const out = PD.t2m(get("out"));
+      const back = PD.t2m(get("back"));
+      if (out == null) {
+        if (!seenData && errors.length === 0 && rows.length === 0) return; // 無法辨識的標題列
+        errors.push(`第 ${i + 1} 行：出車時間「${get("out")}」看不懂`);
+        return;
+      }
+      seenData = true;
+      if (get("back") && back == null) errors.push(`第 ${i + 1} 行：回場時間「${get("back")}」看不懂，當作不回站`);
+      rows.push({ plate, out, back, route: get("route"), note: get("note") });
     });
     return { rows, errors };
   };
   PD.toCSV = function (schedule) {
     const t = (m) => (m == null ? "" : PD.m2t(m).replace("翌", ""));
-    const lines = ["車號,出車時間,回場時間,備註"];
+    const lines = ["車號,出車時間,回場時間,路線,備註"];
     schedule
       .slice()
       .sort((a, b) => a.plate.localeCompare(b.plate) || a.out - b.out)
-      .forEach((r) => lines.push([r.plate, t(r.out), t(r.back), r.note || ""].join(",")));
+      .forEach((r) => lines.push([r.plate, t(r.out), t(r.back), r.route || "", r.note || ""].join(",")));
     return lines.join("\n");
   };
 
@@ -277,7 +312,7 @@
     let washing = !!st.washing;
     const events = [];
     for (const r of st.schedule) {
-      if (r.out != null && r.out >= t0 && r.out <= tEnd) events.push({ t: r.out, k: 1, type: "out", plate: r.plate });
+      if (r.out != null && r.out >= t0 && r.out <= tEnd) events.push({ t: r.out, k: 1, type: "out", plate: r.plate, route: r.route || "" });
       if (r.back != null && r.back >= t0 && r.back <= tEnd) events.push({ t: r.back, k: 2, type: "back", plate: r.plate });
     }
     if (st.washRes) {
@@ -326,12 +361,12 @@
         if (!s.ok) {
           sum.conflicts++;
           sum.moves += s.blockers.length;
-          push(e, "bad", `${e.plate} 從 ${slot} 出車，被 ${s.blockers.map((id) => occ[id]).join("、")} 擋住，需移車 ${s.blockers.length} 次`, { slot, hl: s.blockers });
+          push(e, "bad", `${e.plate} 從 ${slot} 出車${e.route ? "（" + e.route + "）" : ""}，被 ${s.blockers.map((id) => occ[id]).join("、")} 擋住，需移車 ${s.blockers.length} 次`, { slot, hl: s.blockers });
         } else if (s.cost > 1) {
           sum.slow++;
           push(e, "warn", `${e.plate} 從 ${slot} ${s.via}（來回 ${s.cost} 次）`, { slot });
         } else {
-          push(e, "ok", `${e.plate} 從 ${slot} 出車`, { slot });
+          push(e, "ok", `${e.plate} 從 ${slot} 出車${e.route ? "（" + e.route + "）" : ""}`, { slot });
         }
         delete occ[slot];
       } else if (e.type === "back") {
@@ -339,7 +374,8 @@
         sum.arrivals++;
         const r = placeBest(e.plate, e.t);
         if (!r) { sum.overflow++; push(e, "bad", `${e.plate} 回場，沒有空位`); continue; }
-        push(e, lvOf(r.best.reasons), `${e.plate} 回場 → ${r.best.slot}（下次出車 ${PD.m2t(r.dep)}）`, {
+        const nt = PD.nextTrip(st.schedule, e.plate, e.t);
+        push(e, lvOf(r.best.reasons), `${e.plate} 回場 → ${r.best.slot}（下次出車 ${PD.m2t(r.dep)}${nt && nt.route ? " " + nt.route : ""}）`, {
           slot: r.best.slot, reasons: r.best.reasons.map((x) => x.t),
         });
       } else if (e.type === "washStart") {
