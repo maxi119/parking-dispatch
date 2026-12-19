@@ -78,11 +78,17 @@
     return { rows, count };
   };
 
-  /* 在時間 t 停在場內的車，下一次出車時間；今天沒有了就看明天第一班 */
-  PD.nextDep = function (schedule, plate, t) {
+  /* 在時間 t 停在場內的車，下一次出車時間；今天沒有了就看明天第一班。
+     tomorrow：明天的時刻表（平日、週六、週日、假日版）。有給的話照它判斷，明天沒有班次＝休班（Infinity）；
+     沒給就假設明天和今天一樣 */
+  PD.nextDep = function (schedule, plate, t, tomorrow) {
     const trips = PD.tripsOf(schedule, plate);
-    if (!trips.length) return Infinity;
     for (const r of trips) if (r.out >= t) return r.out;
+    if (tomorrow) {
+      const tt = PD.tripsOf(tomorrow, plate);
+      return tt.length ? tt[0].out + 1440 : Infinity;
+    }
+    if (!trips.length) return Infinity;
     return trips[0].out + 1440;
   };
   /* 停在場內、但依時刻表此刻應該在外面跑的車（出車時間已過還沒開走） */
@@ -93,9 +99,9 @@
     return !!last && (last.back == null || last.back > t);
   };
   /* 場內車輛的下一次出車時間；應已出車的車當作「現在就要出車」 */
-  PD.depMapAt = function (schedule, plates, t) {
+  PD.depMapAt = function (schedule, plates, t, tomorrow) {
     const m = {};
-    for (const p of plates) m[p] = PD.isOverdue(schedule, p, t) ? t : PD.nextDep(schedule, p, t);
+    for (const p of plates) m[p] = PD.isOverdue(schedule, p, t) ? t : PD.nextDep(schedule, p, t, tomorrow);
     return m;
   };
 
@@ -110,16 +116,16 @@
   PD.ROUTE_COLORS = ["#2563eb", "#c026d3", "#0891b2", "#7c3aed", "#475569", "#be185d", "#0369a1", "#4d7c0f"];
 
   /* 下一個要出車的班次（含路線）；應已出車的車回傳正在跑的班次 */
-  PD.nextTrip = function (schedule, plate, t, overdueAsCurrent) {
+  PD.nextTrip = function (schedule, plate, t, overdueAsCurrent, tomorrow) {
     const trips = PD.tripsOf(schedule, plate);
-    if (!trips.length) return null;
-    if (overdueAsCurrent && PD.isOverdue(schedule, plate, t)) {
+    if (overdueAsCurrent && trips.length && PD.isOverdue(schedule, plate, t)) {
       let last = null;
       for (const r of trips) if (r.out < t) last = r;
       return last;
     }
     for (const r of trips) if (r.out >= t) return r;
-    return trips[0];
+    if (tomorrow) return PD.tripsOf(tomorrow, plate)[0] || null;
+    return trips[0] || null;
   };
 
   /* CSV／Excel 貼上：有標題列時依標題對欄位，沒有時預設「車號,出車,回場,路線,備註」 */
@@ -366,8 +372,8 @@
 
   PD.suggest = function (depot, st, plate, t) {
     const plates = Object.values(st.occ).filter(Boolean);
-    const dm = PD.depMapAt(st.schedule, plates, t);
-    const dep = PD.nextDep(st.schedule, plate, t);
+    const dm = PD.depMapAt(st.schedule, plates, t, st.tomorrow);
+    const dep = PD.nextDep(st.schedule, plate, t, st.tomorrow);
     return { plate, dep, list: PD.suggestCore(depot, st.occ, plate, dep, dm, { washing: st.washing, washRes: st.washRes, now: t }) };
   };
 
@@ -490,13 +496,15 @@
     const inCount = () => Object.values(occ).filter(Boolean).length;
     const log = [];
     const sum = { departures: 0, arrivals: 0, conflicts: 0, moves: 0, slow: 0, overflow: 0, washMoves: 0 };
-    const timeline = [{ t: t0, out: all.size - inCount() }];
+    // 洗車區有休班車（今天、或今天跑完明天休班）＝不能洗車
+    const idleWashAt = (t) => depot.washSlots.some((id) => occ[id] && !isFinite(PD.nextDep(st.schedule, occ[id], t, st.tomorrow)));
+    const timeline = [{ t: t0, out: all.size - inCount(), idle: idleWashAt(t0) }];
     const push = (e, lv, msg, extra) =>
       log.push(Object.assign({ t: e.t, type: e.type, plate: e.plate, lv, msg, snap: Object.assign({}, occ) }, extra || {}));
     const placeBest = (plate, t) => {
       const plates = Object.values(occ).filter(Boolean);
-      const dm = PD.depMapAt(st.schedule, plates, t);
-      const dep = PD.nextDep(st.schedule, plate, t);
+      const dm = PD.depMapAt(st.schedule, plates, t, st.tomorrow);
+      const dep = PD.nextDep(st.schedule, plate, t, st.tomorrow);
       const list = PD.suggestCore(depot, occ, plate, dep, dm, { washing, washRes: st.washRes, now: t });
       if (!list.length) return null;
       occ[list[0].slot] = plate;
@@ -537,8 +545,8 @@
         sum.arrivals++;
         const r = placeBest(e.plate, e.t);
         if (!r) { sum.overflow++; push(e, "bad", `${e.plate} 回場，沒有空位`); continue; }
-        const nt = PD.nextTrip(st.schedule, e.plate, e.t);
-        push(e, lvOf(r.best.reasons), `${e.plate} 回場 → ${r.best.slot}（下次出車 ${PD.m2t(r.dep)}${nt && nt.route ? " " + nt.route : ""}）`, {
+        const nt = PD.nextTrip(st.schedule, e.plate, e.t, false, st.tomorrow);
+        push(e, lvOf(r.best.reasons), `${e.plate} 回場 → ${r.best.slot}（${isFinite(r.dep) ? `下次出車 ${PD.m2t(r.dep)}${nt && nt.route ? " " + nt.route : ""}` : "明天休班"}）`, {
           slot: r.best.slot, reasons: r.best.reasons.map((x) => x.t),
         });
       } else if (e.type === "washStart") {
@@ -557,7 +565,7 @@
         washing = false;
         push(e, "ok", "洗車結束，洗車區可停車");
       }
-      timeline.push({ t: e.t, out: all.size - inCount() });
+      timeline.push({ t: e.t, out: all.size - inCount(), idle: idleWashAt(e.t) });
     }
 
     /* 可洗車時段：在外面的車 ≥ 洗車區車位數，且持續 30 分鐘以上。
@@ -567,7 +575,7 @@
     const idleInWash = depot.washSlots.map((id) => st.occ[id]).filter((p) => p && !PD.tripsOf(st.schedule, p).length);
     let start = null;
     for (let i = 0; i < timeline.length; i++) {
-      const okNow = timeline[i].out >= need;
+      const okNow = timeline[i].out >= need && !timeline[i].idle;
       if (okNow && start == null) start = timeline[i].t;
       if (!okNow && start != null) {
         if (timeline[i].t - start >= 30) washWindows.push({ from: start, to: timeline[i].t });
@@ -575,11 +583,10 @@
       }
     }
     if (start != null && tEnd - start >= 30) washWindows.push({ from: start, to: tEnd });
-    if (idleInWash.length) washWindows.length = 0;
 
     /* 收班後：依隔天出車檢查，並試算整場重排的效果 */
     const plates = Object.values(occ).filter(Boolean);
-    const dmEnd = PD.depMapAt(st.schedule, plates, tEnd);
+    const dmEnd = PD.depMapAt(st.schedule, plates, tEnd, st.tomorrow);
     const night = PD.evaluate(depot, occ, dmEnd);
     const re = PD.rearrange(depot, plates, dmEnd, { washing, washRes: null, origin: occ });
     const reEv = PD.evaluate(depot, re.occ, dmEnd);

@@ -101,10 +101,10 @@
     }
     const t = replay ? replay.entry.t : S.now;
     const plates = Object.values(occ).filter(Boolean);
-    const dm = PD.depMapAt(S.schedule, plates, t);
+    const dm = PD.depMapAt(S.schedule, plates, t, tomorrowSchedule());
     const overdue = new Set(plates.filter((p) => PD.isOverdue(S.schedule, p, t)));
     const route = {};
-    for (const p of plates) { const tr = PD.nextTrip(S.schedule, p, t, true); route[p] = tr && tr.route ? tr.route : ""; }
+    for (const p of plates) { const tr = PD.nextTrip(S.schedule, p, t, true, tomorrowSchedule()); route[p] = tr && tr.route ? tr.route : ""; }
     return { occ, t, dm, overdue, route, ev: PD.evaluate(depot, occ, dm) };
   }
 
@@ -295,7 +295,7 @@
     let status;
     const vs = vehStatus(ui.selected);
     if (vs) status = `<span style="color:${COLOR.slowS}">${VSTAT[vs].name}中，不排班</span>`;
-    else if (!isFinite(r.dep)) status = `今天休班（時刻表沒有班次）${depot.slots[r.slot].zoneType === "wash" ? "，停洗車區不影響其他車" : "，建議停洗車區"}`;
+    else if (!isFinite(r.dep)) status = `${PD.tripsOf(S.schedule, ui.selected).length ? "今天的班跑完了，明天休班" : "今天休班（時刻表沒有班次）"}${depot.slots[r.slot].zoneType === "wash" ? "，停洗車區不影響其他車" : "，建議停洗車區"}`;
     else if (!r.ok) status = `<span style="color:${COLOR.badS}">出車時會被 ${r.blockers.map((b) => `${esc(b.plate)}（${b.slot}）`).join("、")} 擋住，需移車 ${r.blockers.length} 次</span>`;
     else if (r.cost > 1) status = `<span style="color:${COLOR.slowS}">出車要${r.via}（來回 ${r.cost} 次）</span>`;
     else status = `<span style="color:${COLOR.okS}">直出</span>`;
@@ -347,7 +347,7 @@
   /* 這次變動的影響：存起來顯示在地圖下方，直到下一次變動或關閉 */
   function recordImpact(title, before) {
     const plates = [...new Set([...Object.values(before), ...Object.values(S.occ)].filter(Boolean))];
-    const dm = PD.depMapAt(S.schedule, plates, S.now);
+    const dm = PD.depMapAt(S.schedule, plates, S.now, tomorrowSchedule());
     ui.impact = Object.assign({ title }, PD.moveImpact(depot, before, S.occ, dm, { washRes: S.washRes, now: S.now }));
   }
   function impactHtml() {
@@ -500,7 +500,7 @@
       if (slotOf(e.plate)) return;
       const before = Object.assign({}, S.occ);
       let slot = e.slot && !S.occ[e.slot] ? e.slot : null;
-      if (!slot) { const r = PD.suggest(depot, S, e.plate, S.now); slot = r.list.length ? r.list[0].slot : null; }
+      if (!slot) { const r = PD.suggest(depot, stx(), e.plate, S.now); slot = r.list.length ? r.list[0].slot : null; }
       if (!slot) { toast("沒有空位可以放回"); return; }
       pushUndo();
       S.occ[slot] = e.plate;
@@ -579,8 +579,8 @@
       const occ = Object.assign({}, S.occ);
       const old = slotOf(plate);
       if (old) delete occ[old];
-      ui.suggestion = PD.suggest(depot, Object.assign({}, S, { occ }), plate, ui.arrTime);
-      const nt = PD.nextTrip(S.schedule, plate, ui.arrTime);
+      ui.suggestion = PD.suggest(depot, stx({ occ }), plate, ui.arrTime);
+      const nt = PD.nextTrip(S.schedule, plate, ui.arrTime, false, tomorrowSchedule());
       ui.suggestion.route = nt && nt.route ? nt.route : "";
       ui.selected = null;
       render();
@@ -662,7 +662,7 @@
     p.innerHTML = h;
     $("#sim-run").onclick = () => {
       stopPlay();
-      sim = PD.simulate(depot, S, S.now);
+      sim = PD.simulate(depot, stx(), S.now);
       replay = null;
       render();
       toast(`模擬完成，可用地圖上方的時間軸播放：被擋 ${sim.sum.conflicts} 次、移車 ${sim.sum.moves + sim.sum.washMoves} 次`);
@@ -908,7 +908,7 @@
     let undone = false;
     for (const [a, b] of ranges) {
       if (b <= a) continue;
-      const r = PD.simulate(depot, S, a + 1, b);
+      const r = PD.simulate(depot, stx(), a + 1, b);
       const ev = r.log.filter((e) => e.type === "out" || e.type === "back" || e.type === "move");
       const changed = ev.length || !!r.washing !== !!S.washing;
       if (!changed) continue;
@@ -993,6 +993,26 @@
     invalidate();
     return name;
   }
+  /* 明天的時刻表：依明天是平日、週六、週日或假日，取存檔裡標示的那份（一週更新一次）。
+     車輛回場時就能判斷明天休班，直接停洗車區。沒有標示就回傳 null（假設明天和今天一樣）。
+     送廠、維修、停駛中的車當成明天也不出車 */
+  let tomorrowCache = { key: "", rows: null };
+  function tomorrowSchedule() {
+    const today = PD.opDateOf(new Date());
+    const savesRaw = localStorage.getItem(SAVES) || "";
+    const key = today + "|" + savesRaw.length + "|" + (localStorage.getItem(HOLI_KEY) || "") + "|" + JSON.stringify(S.vehicles || {});
+    if (tomorrowCache.key === key) return tomorrowCache.rows;
+    const [y, m, d] = today.split("-").map(Number);
+    const date = new Date(y, m - 1, d + 1);
+    const saves = getSaves();
+    const name = PD.pickSave(saves, PD.dayTypeOf(date, getHolidays()));
+    const rows = name ? saves[name].schedule.filter((r) => !r.off && !vehStatus(r.plate)) : null;
+    tomorrowCache = { key, rows };
+    return rows;
+  }
+  /* 給引擎用的狀態：多帶明天的時刻表 */
+  const stx = (extra) => Object.assign({}, S, { tomorrow: tomorrowSchedule() }, extra || {});
+
   /* 「新的一天」要準備的是哪一天：中午以後按就是明天，之前是今天 */
   function nextOpDate() {
     const d = new Date();
@@ -1181,7 +1201,7 @@
       const plates = depot.washSlots.filter((id) => S.occ[id]).map((id) => { const p = S.occ[id]; delete S.occ[id]; return p; });
       const moved = [];
       for (const plate of plates) {
-        const r = PD.suggest(depot, Object.assign({}, S, { washing: true }), plate, S.now);
+        const r = PD.suggest(depot, stx({ washing: true }), plate, S.now);
         if (r.list.length) { S.occ[r.list[0].slot] = plate; moved.push(`${plate}→${r.list[0].slot}`); }
         else toast(`${plate} 沒有空位可移`);
       }
@@ -1195,7 +1215,7 @@
     };
     $("#w-unset").onclick = () => { S.washRes = null; invalidate(); render(); };
     $("#w-calc").onclick = () => {
-      sim = PD.simulate(depot, S, S.now);
+      sim = PD.simulate(depot, stx(), S.now);
       render();
     };
   };
@@ -1343,7 +1363,7 @@
   /* ---------- 整場重排 ---------- */
   function rearrange() {
     const plates = [...inDepot()];
-    const dm = PD.depMapAt(S.schedule, plates, S.now);
+    const dm = PD.depMapAt(S.schedule, plates, S.now, tomorrowSchedule());
     const opts = { washing: S.washing, washRes: S.washRes, origin: Object.assign({}, S.occ) };
     const before = PD.evaluate(depot, S.occ, dm);
     const beforeCost = PD.totalCost(depot, S.occ, dm, opts);
@@ -1701,7 +1721,7 @@
     $("#btn-advance").onclick = () => {
       const to = Math.min(PD.dayEnd(S.schedule), S.now + 30);
       if (to <= S.now) return;
-      const r = PD.simulate(depot, S, S.now + 1, to);
+      const r = PD.simulate(depot, stx(), S.now + 1, to);
       pushUndo();
       if (clockMode() === "real") localStorage.setItem(CLOCK_KEY, "manual");
       S.occ = r.finalOcc;
