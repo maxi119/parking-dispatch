@@ -39,6 +39,13 @@
     return Math.max(0, Math.floor((first - 30) / 5) * 5);
   };
 
+  /* 時鐘時間（0–1439）換算成營運日分鐘：原本在晚上、過了午夜且還沒到第一班出車前 → 算「翌」；
+     到了 dayStart 才換成新的一天。prev＝上一次的營運日分鐘，ds＝PD.dayStart */
+  PD.operatingMinute = function (m, prev, ds) {
+    const pastMidnight = prev >= 1440 || prev - m > 720;
+    return pastMidnight && m < ds ? m + 1440 : m;
+  };
+
   /* 兩個班次時間重疊（回場空白＝連班不回站，視為到當天結束） */
   const tripEnd = (r) => (r.back != null ? r.back : 1440);
   PD.tripsOverlap = (a, b) => a.out < tripEnd(b) && b.out < tripEnd(a);

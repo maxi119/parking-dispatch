@@ -247,6 +247,11 @@
     $("#depot-name").textContent = depot.name;
     $("#now").value = PD.m2t(S.now % 1440);
     $("#now-day").hidden = S.now < 1440;
+    const real = clockMode() === "real";
+    const cb = $("#btn-clock");
+    cb.className = "clock-mode " + (real ? "live" : "manual");
+    cb.textContent = real ? "● 實際時間" : "手動時間 → 改回實際時間";
+    cb.title = real ? "時鐘跟著電腦時間；調整時間或推進會改成手動" : "目前是手動時間（練習、模擬用）";
     const total = depot.order.length;
     const used = Object.values(S.occ).filter(Boolean).length;
     const ev = view.ev;
@@ -495,8 +500,9 @@
       .filter((r) => isFinite(r.dep) && (!r.ok || r.cost > 1 || r.soft))
       .sort((a, b) => a.dep - b.dep);
     let h = `<h3>出車檢查（${replay ? "回放時間 " + PD.m2t(view.t) : "現在 " + PD.m2t(S.now)}）</h3>
-      ${view.overdue.size ? `<div class="card" style="color:${COLOR.badS}">應已出車但還在場內：${[...view.overdue].map(esc).join("、")}。
-        已出場的請點車輛按「出場」，或用上方「照時刻表推進」。</div>` : ""}
+      ${view.overdue.size ? `<div class="card" style="color:${COLOR.badS}">應已出車但還在場內：已經開走的按一下確認。
+        <div class="chips" style="margin-top:6px">${[...view.overdue].sort().map((pl) => `<button data-gone="${esc(pl)}" title="${esc(pl)} 已出場（${slotOf(pl)}）">${esc(pl)} 已出場</button>`).join("")}</div>
+        <div class="muted">還沒開走的不用按，系統會把它當成馬上要出車。</div></div>` : ""}
       <div class="muted">依每台車的下一班出車時間，檢查會不會被擋。</div>
       <div class="summary"><div class="${view.ev.conflicts ? "bad" : ""}">會被擋<b>${view.ev.conflicts}</b></div>
       <div class="${view.ev.moves ? "bad" : ""}">需移車<b>${view.ev.moves}</b></div>
@@ -517,12 +523,21 @@
     p.querySelectorAll("[data-plate]").forEach((tr) => (tr.onclick = () => { if (!replay) { ui.selected = tr.dataset.plate; render(); } }));
     const b = $("#cf-rearrange");
     if (b) b.onclick = rearrange;
+    p.querySelectorAll("[data-gone]").forEach((btn) => (btn.onclick = () => {
+      const pl = btn.dataset.gone, sl = slotOf(pl);
+      if (!sl) return;
+      pushUndo();
+      delete S.occ[sl];
+      if (ui.selected === pl) ui.selected = null;
+      invalidate(); render();
+      toast(`${pl} 已出場（${sl}）`);
+    }));
   };
 
   tabs.sim = function (p) {
     let h = `<h3>模擬出車</h3>
-      <div class="muted">從目前的停車狀態和時間開始，依時刻表快轉到 24:00：車輛出車時檢查會不會被擋，回場時自動選建議車位。</div>
-      <div class="row"><button id="sim-run" class="primary">從 ${PD.m2t(S.now)} 模擬到 24:00</button>${sim ? `<button id="sim-apply">把模擬結束的停法套用到現況</button>` : ""}</div>`;
+      <div class="muted">從目前的停車狀態和時間開始，依時刻表快轉到 ${PD.m2t(PD.dayEnd(S.schedule))}：車輛出車時檢查會不會被擋，回場時自動選建議車位。</div>
+      <div class="row"><button id="sim-run" class="primary">從 ${PD.m2t(S.now)} 模擬到 ${PD.m2t(PD.dayEnd(S.schedule))}</button>${sim ? `<button id="sim-apply">把模擬結束的停法套用到現況</button>` : ""}</div>`;
     if (sim) {
       const s = sim.sum;
       h += `<div class="summary">
@@ -553,7 +568,7 @@
     if (ap) ap.onclick = () => {
       pushUndo();
       S.occ = Object.assign({}, sim.finalOcc);
-      S.now = sim.tEnd;
+      setManualTime(sim.tEnd);
       invalidate(); render();
       toast(`已套用模擬結束時的停法（時間 ${PD.m2t(sim.tEnd)}）`);
     };
@@ -561,7 +576,7 @@
     if (nb) nb.onclick = () => {
       pushUndo();
       S.occ = Object.assign({}, sim.night.occ);
-      S.now = sim.tEnd;
+      setManualTime(sim.tEnd);
       invalidate(); render();
       toast(`已套用收班後的重排停法（時間 ${PD.m2t(sim.tEnd)}），可以分享到 LINE 群`);
     };
@@ -756,6 +771,38 @@
     };
   };
 
+  /* ---------- 時鐘：預設跟著電腦時間，也可以手動調整 ----------
+     模式存在這台電腦（不跟著規劃檔、不同步給其他人） */
+  const CLOCK_KEY = "pd.clock";
+  const clockMode = () => (localStorage.getItem(CLOCK_KEY) === "manual" ? "manual" : "real");
+  /* 電腦時間換算成營運日的分鐘數：過午夜、第一班出車前算「翌」，到第一班出車前 30 分才換成新的一天 */
+  function realNow(prev) {
+    const d = new Date();
+    const m = d.getHours() * 60 + d.getMinutes();
+    return PD.operatingMinute(m, prev, PD.dayStart(S.schedule));
+  }
+  function setManualTime(t) {
+    if (clockMode() !== "manual") { localStorage.setItem(CLOCK_KEY, "manual"); toast("已改成手動時間；要回到實際時間請按時鐘旁的「改回實際時間」"); }
+    S.now = t;
+  }
+  function useRealClock() {
+    localStorage.setItem(CLOCK_KEY, "real");
+    S.now = realNow(S.now);
+    invalidate(); render();
+    toast(`已改回實際時間 ${PD.m2t(S.now)}`);
+  }
+  function tickClock() {
+    if (clockMode() !== "real" || play.on || anim) return;
+    const t = realNow(S.now);
+    if (t === S.now) return;
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== "now") return; // 正在輸入，下一輪再更新
+    const rolled = S.now >= 1440 && t < 1440;
+    S.now = t;
+    render();
+    if (rolled) toast("新的營運日開始了（沿用目前的時刻表；要換平日版、假日版請按「新的一天」）");
+  }
+
   /* ---------- 換日、只載入存檔的時刻表 ---------- */
   function scheduleFromSave(name) {
     const sv = getSaves()[name];
@@ -770,14 +817,14 @@
     S.schedule = rows;
     ensureRoutes();
     const shop = Object.keys(S.vehicles).filter((p) => vehStatus(p) === "shop");
-    S.now = PD.dayStart(S.schedule, shop);
+    S.now = clockMode() === "real" ? realNow(S.now) : PD.dayStart(S.schedule, shop);
     if (clearWash) S.washRes = null;
     ui.newDay = false; ui.editRow = null; ui.selected = null; ui.suggestion = null;
     invalidate(); render();
     const inside = inDepot();
     const outside = PD.platesOf(S.schedule).filter((p) => !inside.has(p) && !shop.includes(p));
     const ev = currentView().ev;
-    const msg = [`新的一天：${src ? `「${src}」` : "沿用目前的"}時刻表 ${S.schedule.length} 班，時間 ${PD.m2t(S.now)}`];
+    const msg = [`新的一天：${src ? `「${src}」` : "沿用目前的"}時刻表 ${S.schedule.length} 班，${clockMode() === "real" ? "實際時間" : "時間"} ${PD.m2t(S.now)}`];
     if (outside.length) msg.push(`還沒回場 ${outside.length} 台：${outside.join("、")}`);
     msg.push(ev.conflicts ? `早上會被擋 ${ev.conflicts} 台，建議按「整場重排」` : "早上出車都不會被擋");
     toast(msg.join("；"));
@@ -1039,12 +1086,14 @@
     const placed = new Set(Object.values(r.occ).filter(Boolean));
     const dropped = [...inDepot()].filter((p) => !placed.has(p) && !r.plates.includes(p));
     pushUndo();
-    S.occ = r.occ; S.now = r.t;
+    S.occ = r.occ;
+    const real = clockMode() === "real";
+    if (!real) S.now = r.t;
     const wasWashing = S.washing;
     S.washing = false;
     ui.offerGen = false; ui.selected = null; ui.suggestion = null;
     invalidate(); render();
-    const msg = [`已依時刻表排入 ${placed.size} 台，時間設為 ${PD.m2t(r.t)}（第一班出車前）`];
+    const msg = [`已依時刻表排入 ${placed.size} 台（依 ${PD.m2t(r.t)} 第一班出車前的狀態排）${real ? "，時鐘維持實際時間" : `，時間設為 ${PD.m2t(r.t)}`}`];
     if (r.unplaced.length) msg.push(`車位不夠，${r.unplaced.length} 台排不進去：${r.unplaced.join("、")}`);
     else msg.push(`被擋 ${r.ev.conflicts} 台、斜出 ${r.ev.slow} 台`);
     if (dropped.length) msg.push(`時刻表沒有的 ${dropped.length} 台已移出場內`);
@@ -1399,10 +1448,10 @@
     document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { ui.tab = b.dataset.tab; render(); }));
     $("#now").onchange = (e) => {
       const t = PD.t2m(e.target.value);
-      if (t != null) { S.now = t; invalidate(); render(); }
+      if (t != null) { setManualTime(t); invalidate(); render(); }
     };
     document.querySelectorAll("[data-step]").forEach((b) => (b.onclick = () => {
-      S.now = Math.max(0, Math.min(PD.dayEnd(S.schedule), S.now + +b.dataset.step));
+      setManualTime(Math.max(0, Math.min(PD.dayEnd(S.schedule), S.now + +b.dataset.step)));
       invalidate(); render();
     }));
     $("#btn-advance").onclick = () => {
@@ -1410,6 +1459,7 @@
       if (to <= S.now) return;
       const r = PD.simulate(depot, S, S.now + 1, to);
       pushUndo();
+      if (clockMode() === "real") localStorage.setItem(CLOCK_KEY, "manual");
       S.occ = r.finalOcc;
       S.now = to;
       invalidate(); render();
@@ -1418,6 +1468,7 @@
       toast(`推進到 ${PD.m2t(to)}：出車 ${outs} 台、回場 ${backs} 台${bad ? `，${bad} 件要注意（見「模擬出車」）` : ""}`);
     };
     $("#btn-rearrange").onclick = rearrange;
+    $("#btn-clock").onclick = () => { if (clockMode() === "manual") useRealClock(); };
     $("#btn-newday").onclick = () => { ui.tab = "schedule"; ui.newDay = true; ui.editRow = null; render(); };
     $("#btn-undo").onclick = () => {
       const u = undoStack.pop();
@@ -1499,5 +1550,7 @@
 
   load();
   bind();
+  if (clockMode() === "real") S.now = realNow(S.now);
   render();
+  setInterval(tickClock, 15000);
 })();

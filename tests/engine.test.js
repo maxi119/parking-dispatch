@@ -226,4 +226,13 @@ test("跨午夜回場：回場早於出車視為隔天，模擬算到最晚回�
   assert.strictEqual(PD.nextDep(r.rows, "301", T("24:40")), T("22:30") + 1440);
 });
 
+test("實際時間換算營運日：過午夜算「翌」，到第一班前才換日", () => {
+  const ds = T("05:00");
+  assert.strictEqual(PD.operatingMinute(T("15:30"), T("15:29"), ds), T("15:30"));
+  assert.strictEqual(PD.operatingMinute(T("00:05"), T("23:55"), ds), T("24:05")); // 剛過午夜
+  assert.strictEqual(PD.operatingMinute(T("02:00"), T("24:05"), ds), T("26:00")); // 半夜
+  assert.strictEqual(PD.operatingMinute(T("05:00"), T("28:59"), ds), T("05:00")); // 新的一天
+  assert.strictEqual(PD.operatingMinute(T("01:00"), T("04:30"), ds), T("01:00")); // 早上開系統
+});
+
 console.log(`\n全部 ${passed} 項通過`);
