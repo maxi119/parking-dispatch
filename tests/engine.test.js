@@ -401,4 +401,57 @@ test("回場時就看明天的時刻表：明天休班的車回場直接停洗�
   assert.ok(s2.washWindows.every((w) => w.to <= parked.t), `${early} ${PD.m2t(parked.t)} 停洗車區，時段：${s2.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to))}`);
 });
 
+test("回場車位表：一台車一天回場多次，各次都有預定車位", () => {
+  const sc = PD.demoSchedule(7);
+  const plates = PD.platesOf(sc);
+  const occ = PD.rearrange(depot, plates, PD.depMapAt(sc, plates, T("04:30")), {}).occ;
+  const st = { occ, schedule: sc, washing: false, washRes: null };
+  const plan = PD.makeReturnPlan(depot, st, T("04:30"));
+  const multi = plates.find((p) => plan.rows.filter((r) => r.plate === p).length >= 2);
+  assert.ok(multi, "範例資料應有一天回場多次的車");
+  const mine = plan.rows.filter((r) => r.plate === multi);
+  assert.deepStrictEqual(mine.map((r) => r.n), mine.map((_, i) => i + 1));
+  assert.ok(mine.every((r) => r.of === mine.length && r.slot && r.out < r.back));
+  // 每一次回場找得到自己那一筆；晚回 40 分鐘也一樣；出車前沒有
+  for (const r of mine) {
+    assert.strictEqual(PD.planRowFor(plan, multi, r.back), r);
+    assert.strictEqual(PD.planRowFor(plan, multi, r.back + 40), r);
+  }
+  assert.strictEqual(PD.planRowFor(plan, multi, mine[0].out - 1), null);
+  // 照時刻表跑：每次回場都停在預定車位
+  const sim = PD.simulate(depot, Object.assign({}, st, { plan }), T("04:30"));
+  const backs = sim.log.filter((e) => e.type === "back");
+  assert.strictEqual(backs.length, plan.rows.length);
+  backs.forEach((e, i) => assert.strictEqual(e.slot, plan.rows[i].slot, `${e.plate} ${PD.m2t(e.t)}`));
+  assert.ok(plan.rows.every((r) => r.alt !== r.slot));
+  assert.ok(plan.rows.filter((r) => r.alt).length >= plan.rows.length * 0.8, "大部分回場都有備用車位");
+});
+
+test("回場車位表：預定車位優先，被占用時改建議別格", () => {
+  const sc = PD.demoSchedule(7);
+  const plates = PD.platesOf(sc);
+  const occ0 = PD.rearrange(depot, plates, PD.depMapAt(sc, plates, T("04:30")), {}).occ;
+  const plan = PD.makeReturnPlan(depot, { occ: occ0, schedule: sc, washing: false, washRes: null }, T("04:30"));
+  const sim = PD.simulate(depot, { occ: occ0, schedule: sc, washing: false, washRes: null, plan }, T("04:30"));
+  const e = sim.log.find((x) => x.type === "back" && x.t >= T("12:00"));
+  const occ = Object.assign({}, sim.log[sim.log.indexOf(e) - 1].snap);
+  const st = { occ, schedule: sc, washing: false, washRes: null, plan };
+  const sg = PD.suggest(depot, st, e.plate, e.t);
+  assert.strictEqual(sg.planned.slot, e.slot);
+  assert.strictEqual(sg.list[0].slot, e.slot);
+  assert.ok(sg.list[0].reasons.some((r) => r.t.includes("預定車位")));
+  // 別台先停進預定車位
+  const other = Object.assign({}, occ, { [e.slot]: "X99" });
+  const sg2 = PD.suggest(depot, Object.assign({}, st, { occ: other }), e.plate, e.t);
+  assert.strictEqual(sg2.planned.slot, e.slot);
+  assert.notStrictEqual(sg2.list[0].slot, e.slot);
+  assert.ok(!sg2.list.some((x) => x.slot === e.slot));
+  const row = PD.planRowFor(plan, e.plate, e.t);
+  if (row.alt && !occ[row.alt]) {
+    assert.strictEqual(sg2.list[0].slot, row.alt, "預定車位被占用時，優先建議備用車位");
+  }
+  // 沒有車位表時照常建議
+  assert.strictEqual(PD.suggest(depot, Object.assign({}, st, { plan: null }), e.plate, e.t).planned, null);
+});
+
 console.log(`\n全部 ${passed} 項通過`);

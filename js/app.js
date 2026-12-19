@@ -72,7 +72,7 @@
     if (window.PDSync) window.PDSync.onLocalChange(S);
   }
   function pushUndo() {
-    undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing, schedule: S.schedule, vehicles: S.vehicles }));
+    undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing, schedule: S.schedule, vehicles: S.vehicles, plan: S.plan || null }));
     if (undoStack.length > 30) undoStack.shift();
   }
   function invalidate() { stopPlay(); sim = null; replay = null; ui.impact = null; }
@@ -543,12 +543,13 @@
       <div class="muted">空位 ${empties} 個。可停：${outside.length} 台不在場內。</div>`;
     if (soon.length) {
       h += `<div class="row"><span class="muted">即將回場：</span><span class="chips">${soon
-        .map((r) => `<button data-soon="${esc(r.plate)}" data-t="${r.back}">${esc(r.plate)} ${PD.m2t(r.back)}</button>`).join("")}</span></div>`;
+        .map((r) => { const pr = PD.planRowFor(S.plan, r.plate, r.back); return `<button data-soon="${esc(r.plate)}" data-t="${r.back}">${esc(r.plate)} ${PD.m2t(r.back)}${pr && pr.slot ? " → " + pr.slot : ""}</button>`; }).join("")}</span></div>`;
     }
     const sg = ui.suggestion;
     if (sg) {
       h += `<h3 style="margin-top:14px">${esc(sg.plate)} 的建議車位</h3>
         <div class="muted">下次出車 ${PD.m2t(sg.dep)}${sg.route ? " " + routeChip(sg.route) : ""}。點卡片在圖上標出位置；也可以直接點圖上的空位停入。</div>`;
+      if (sg.planned && sg.planned.slot) h += `<div class="plan-note">${planNote(sg)}</div>`;
       if (!sg.list.length) h += `<div class="card" style="color:${COLOR.badS}">沒有空位</div>`;
       sg.list.slice(0, 3).forEach((x, i) => {
         h += `<div class="card ${ui.hoverSlot === x.slot ? "hl" : ""}" data-hover="${x.slot}">
@@ -596,6 +597,114 @@
     });
     const cancel = $("#arr-cancel");
     if (cancel) cancel.onclick = () => { ui.suggestion = null; render(); };
+  };
+
+  /* ---------- 回場車位表：前一晚（或早上）照時刻表排好每一次回場停哪格 ---------- */
+  const scheduleSig = (rows) => {
+    let h = 0;
+    for (const r of rows) {
+      if (r.off) continue;
+      const str = `${r.plate}|${r.out}|${r.back};`;
+      for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+    }
+    return String(h);
+  };
+  const planStale = () => !!(S.plan && S.plan.sig !== scheduleSig(S.schedule));
+  /* 入庫建議上方的說明：預定車位能不能用 */
+  function planNote(sg) {
+    const pr = sg.planned, slot = pr.slot;
+    const who = S.occ[slot];
+    const nth = pr.of > 1 ? `（今天第 ${pr.n} 次回場）` : "";
+    const alt = sg.list[0] && sg.list[0].slot === pr.alt ? "（備用車位）" : "";
+    if (who && who !== sg.plate) return `回場車位表預定 <b>${slot}</b>${nth}，已被 ${esc(who)} 占用，改建議 ${sg.list[0] ? `<b>${sg.list[0].slot}</b>${alt}` : "其他車位"}`;
+    if (sg.list[0] && sg.list[0].slot === slot) return `照回場車位表停 <b>${slot}</b>${nth}`;
+    const it = sg.list.find((x) => x.slot === slot);
+    const why = it ? it.reasons.filter((r) => r.lv === "bad" || r.lv === "warn").map((r) => r.t).join("；") : "";
+    if (!it) return `回場車位表預定 <b>${slot}</b>${nth}，現在不能停（洗車中）${sg.list[0] ? `，改建議 <b>${sg.list[0].slot}</b>` : ""}`;
+    return `回場車位表預定 <b>${slot}</b>${nth}，現在${why ? "：" + esc(why) : "不是最好的位置"}，改建議 <b>${sg.list[0].slot}</b>${alt}`;
+  }
+  function planRowStatus(r) {
+    if (r.out > S.now) return { t: "", cls: "" };
+    const cur = PD.planRowFor(S.plan, r.plate, S.now);
+    if (cur !== r) return { t: "已過", cls: "muted" };
+    const at = slotOf(r.plate);
+    if (at) return at === r.slot ? { t: "✓ 已停", cls: "ok" } : { t: `停 ${at}（已改）`, cls: "warn" };
+    // 回場後又出車（例如連班不回站的下一班）：不是晚回
+    const again = S.schedule.some((x) => x.plate === r.plate && !x.off && x.out >= r.back && x.out <= S.now);
+    return r.back <= S.now && !again ? { t: "還沒回場", cls: "warn" } : { t: "出車中", cls: "muted" };
+  }
+  function makePlan(wholeDay) {
+    if (!S.schedule.length) { toast("時刻表是空的，請先匯入"); return; }
+    const shop = Object.keys(S.vehicles).filter((p) => vehStatus(p) === "shop");
+    const t0 = wholeDay ? PD.dayStart(S.schedule, shop) : S.now;
+    const r = PD.makeReturnPlan(depot, stx(), t0);
+    pushUndo();
+    S.plan = { made: new Date().toISOString(), t0, sig: scheduleSig(S.schedule), name: S.scheduleName || "", rows: r.rows };
+    invalidate(); render();
+    const multi = new Set(r.rows.filter((x) => x.of > 1).map((x) => x.plate)).size;
+    toast(`已產生回場車位表：${r.rows.length} 次回場${multi ? `（${multi} 台一天回場多次）` : ""}；模擬被擋 ${r.sum.conflicts} 次、沒車位 ${r.sum.overflow} 次`);
+  }
+  function planText() {
+    const pl = S.plan;
+    const lines = [`【回場車位表】${pl.name ? pl.name + "　" : ""}${PD.m2t(pl.t0)} 起`, "預定車位被占用時停備用車位，或問調度", ""];
+    for (const r of pl.rows) {
+      lines.push(`${PD.m2t(r.back)} ${r.plate}${r.of > 1 ? `（第${r.n}次）` : ""} → ${r.slot || "沒有空位，問調度"}${r.alt ? `（備用 ${r.alt}）` : ""}`);
+    }
+    return lines.join("\n");
+  }
+  function printPlan() {
+    const pl = S.plan;
+    const byPlate = {};
+    for (const r of pl.rows) (byPlate[r.plate] = byPlate[r.plate] || []).push(r);
+    const rowsHtml = pl.rows.map((r) => `<tr><td>${PD.m2t(r.back)}</td><td><b>${esc(r.plate)}</b>${r.of > 1 ? ` <small>第${r.n}次</small>` : ""}</td><td class="big">${r.slot || "問調度"}</td><td>${r.alt || ""}</td></tr>`).join("");
+    const plates = Object.keys(byPlate).sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }));
+    const plateHtml = plates.map((p) => `<tr><td><b>${esc(p)}</b></td><td>${byPlate[p].map((r) => `${PD.m2t(r.back)} → <b>${r.slot || "問調度"}</b>${r.alt ? `（備用 ${r.alt}）` : ""}`).join("<br>")}</td></tr>`).join("");
+    const w = window.open("", "_blank");
+    if (!w) { toast("瀏覽器擋住了新視窗，請允許彈出視窗"); return; }
+    w.document.write(`<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><title>回場車位表</title><style>
+      body{font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;margin:16px;color:#111}
+      h1{font-size:20px;margin:0 0 4px} p{margin:0 0 10px;font-size:13px;color:#444}
+      .cols{display:flex;gap:24px;align-items:flex-start} table{border-collapse:collapse;font-size:14px}
+      th,td{border:1px solid #999;padding:3px 8px;text-align:left} th{background:#eee} .big{font-size:16px;font-weight:bold}
+      h2{font-size:15px;margin:0 0 4px} @media print{.cols{gap:12px}}
+    </style></head><body>
+      <h1>回場車位表${pl.name ? "　" + esc(pl.name) : ""}</h1>
+      <p>${PD.m2t(pl.t0)} 起，共 ${pl.rows.length} 次回場。預定車位被占用時停備用車位，或問調度。</p>
+      <div class="cols"><div><h2>依時間</h2><table><tr><th>回場</th><th>車號</th><th>預定</th><th>備用</th></tr>${rowsHtml}</table></div>
+      <div><h2>依車號</h2><table><tr><th>車號</th><th>回場 → 車位</th></tr>${plateHtml}</table></div></div>
+      <script>window.onload=function(){window.print()}<\/script></body></html>`);
+    w.document.close();
+  }
+  tabs.plan = function (p) {
+    const pl = S.plan;
+    let h = `<h3>回場車位表</h3>
+      <div class="muted">照時刻表模擬，事先排好每一次回場停哪格，給駕駛出車前參考（一台車回場幾次就列幾次）。實際回場時，入庫建議會優先用預定車位；被占用或會擋車時才改別格。</div>
+      <div class="row"><button id="pl-day" class="primary" title="從第一班出車前開始，以目前場內的停法當早上的狀態">產生整天的（從 ${PD.m2t(PD.dayStart(S.schedule))} 起）</button>
+      <button id="pl-now" title="從現在的停車狀態和時間開始">從現在 ${PD.m2t(S.now)} 起</button></div>
+      <div class="muted">建議晚上「新的一天」和「整場重排」之後產生，再列印或分享到 LINE 群。</div>`;
+    if (!pl) {
+      h += `<div class="card">還沒有產生回場車位表。</div>`;
+    } else {
+      const made = new Date(pl.made);
+      h += `<div class="card">${made.getMonth() + 1}/${made.getDate()} ${PD.m2t(made.getHours() * 60 + made.getMinutes())} 產生${pl.name ? `，時刻表「${esc(pl.name)}」` : ""}，${PD.m2t(pl.t0)} 起共 ${pl.rows.length} 次回場
+        ${planStale() ? `<div class="warn-text">時刻表產生後有修改，建議重新產生</div>` : ""}
+        <div class="row"><button id="pl-print">列印</button><button id="pl-copy">複製文字（貼到 LINE）</button><button id="pl-clear">清除</button></div></div>
+        <div class="scroll"><table class="plan"><tr><th>回場</th><th>車號</th><th>預定</th><th>備用</th><th>現況</th></tr>${pl.rows.map((r) => {
+          const st = planRowStatus(r);
+          return `<tr><td>${PD.m2t(r.back)}</td><td>${esc(r.plate)}${r.of > 1 ? ` <span class="muted">第${r.n}次</span>` : ""}</td><td><b>${r.slot || "沒有空位"}</b></td><td>${r.alt || ""}</td><td class="${st.cls}">${esc(st.t)}</td></tr>`;
+        }).join("")}</table></div>`;
+    }
+    p.innerHTML = h;
+    $("#pl-day").onclick = () => makePlan(true);
+    $("#pl-now").onclick = () => makePlan(false);
+    if (!pl) return;
+    $("#pl-print").onclick = printPlan;
+    $("#pl-copy").onclick = () => navigator.clipboard.writeText(planText()).then(() => toast("已複製，可以貼到 LINE 群"), () => toast("無法複製"));
+    $("#pl-clear").onclick = (e) => {
+      const b = e.target;
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "確定清除？"; return; }
+      pushUndo(); S.plan = null; invalidate(); render(); toast("已清除回場車位表");
+    };
   };
 
   tabs.conflicts = function (p, view) {
@@ -982,6 +1091,7 @@
   function switchDaySchedule(date) {
     if (document.body.classList.contains("role-yard")) return null; // 多人模式：由調度員端換，再同步過來
     const name = PD.pickSave(getSaves(), PD.dayTypeOf(date, getHolidays()));
+    if (S.plan) S.plan = null; // 換日：前一天的回場車位表不能再用
     if (!name) return null;
     const rows = scheduleFromSave(name);
     if (!rows || !rows.length) return null;
@@ -1032,6 +1142,7 @@
     if (!rows || !rows.length) { toast("這份時刻表是空的"); return; }
     pushUndo();
     S.schedule = rows;
+    S.plan = null;
     if (src) S.scheduleName = src;
     delete S.demo;
     ensureRoutes();
@@ -1054,6 +1165,7 @@
     pushUndo();
     S.schedule = rows;
     S.scheduleName = name;
+    S.plan = null;
     delete S.demo;
     ensureRoutes();
     ui.editRow = null;
@@ -1153,6 +1265,7 @@
     const d = PD.dedupeSchedule(rows);
     rows = d.rows;
     S.schedule = rows;
+    S.plan = null;
     delete S.scheduleName;
     delete S.demo;
     ensureRoutes();

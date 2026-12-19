@@ -4,7 +4,7 @@
   "use strict";
   const PD = (root.PD = root.PD || {});
 
-  PD.WEIGHTS = { conflict: 100, move: 50, slow: 10, soft: 3, staging: 30, wash: 6, idleWash: 30, washRes: 60, depth: 4, relocate: 20 };
+  PD.WEIGHTS = { conflict: 100, move: 50, slow: 10, soft: 3, staging: 30, wash: 6, idleWash: 30, washRes: 60, depth: 4, relocate: 20, planned: 8 };
 
   /* ---------- 時間 ---------- */
   PD.t2m = function (s) {
@@ -363,6 +363,13 @@
       if (me.ok && me.soft) reasons.push({ lv: "warn", t: "B 區快滿，進出比較慢" });
       if (s.zoneType !== "staging" && !(idle && s.zoneType === "wash")) score += Math.abs(s.depth - desired) * W.depth;
       if (me.ok && me.cost === 1 && !harm) reasons.unshift({ lv: "ok", t: "不擋別台、不被擋，直出" });
+      if (opts.planned === id) {
+        score -= W.planned;
+        reasons.unshift({ lv: "ok", t: "回場車位表的預定車位" });
+      } else if (opts.plannedAlt === id) {
+        score -= W.planned / 2;
+        reasons.unshift({ lv: "ok", t: "回場車位表的備用車位" });
+      }
 
       out.push({ slot: id, score: Math.round(score * 10) / 10, reasons, me });
     }
@@ -374,7 +381,36 @@
     const plates = Object.values(st.occ).filter(Boolean);
     const dm = PD.depMapAt(st.schedule, plates, t, st.tomorrow);
     const dep = PD.nextDep(st.schedule, plate, t, st.tomorrow);
-    return { plate, dep, list: PD.suggestCore(depot, st.occ, plate, dep, dm, { washing: st.washing, washRes: st.washRes, now: t }) };
+    const planned = PD.planRowFor(st.plan, plate, t);
+    const list = PD.suggestCore(depot, st.occ, plate, dep, dm, { washing: st.washing, washRes: st.washRes, now: t, planned: planned && planned.slot, plannedAlt: planned && planned.alt });
+    return { plate, dep, list, planned };
+  };
+
+  /* ---------- 回場車位表 ----------
+     一台車一天可以回場多次：每一筆對應一個班次（用該班的出車時間 out 區分）。
+     t 時刻回場的車，對應「出車時間 ≤ t 的最後一班」，晚回也找得到。 */
+  PD.planRowFor = function (plan, plate, t) {
+    if (!plan || !plan.rows) return null;
+    let best = null;
+    for (const r of plan.rows) {
+      if (r.plate !== plate || r.out == null || r.out > t) continue;
+      if (!best || r.out > best.out) best = r;
+    }
+    return best;
+  };
+
+  /* 從 t0 模擬到收班，記下每一次回場的預定車位與備用車位（模擬本身不參考舊的車位表） */
+  PD.makeReturnPlan = function (depot, st, t0) {
+    const sim = PD.simulate(depot, Object.assign({}, st, { plan: null }), t0);
+    const rows = [];
+    for (const e of sim.log) {
+      if (e.type !== "back") continue;
+      rows.push({ plate: e.plate, out: e.out, back: e.t, slot: e.slot || null, alt: e.alt || null });
+    }
+    const n = {}, total = {};
+    for (const r of rows) total[r.plate] = (total[r.plate] || 0) + 1;
+    for (const r of rows) { n[r.plate] = (n[r.plate] || 0) + 1; r.n = n[r.plate]; r.of = total[r.plate]; }
+    return { t0, tEnd: sim.tEnd, rows, sum: sim.sum };
   };
 
   /* ---------- 整場重排：貪婪放置 + 交換的局部搜尋 ---------- */
@@ -482,7 +518,7 @@
     for (const r of st.schedule) {
       if (r.off) continue;
       if (r.out != null && r.out >= t0 && r.out <= tEnd) events.push({ t: r.out, k: 1, type: "out", plate: r.plate, route: r.route || "" });
-      if (r.back != null && r.back >= t0 && r.back <= tEnd) events.push({ t: r.back, k: 2, type: "back", plate: r.plate });
+      if (r.back != null && r.back >= t0 && r.back <= tEnd) events.push({ t: r.back, k: 2, type: "back", plate: r.plate, out: r.out });
     }
     if (st.washRes) {
       if (st.washRes.from >= t0) events.push({ t: st.washRes.from, k: 0, type: "washStart" });
@@ -505,10 +541,12 @@
       const plates = Object.values(occ).filter(Boolean);
       const dm = PD.depMapAt(st.schedule, plates, t, st.tomorrow);
       const dep = PD.nextDep(st.schedule, plate, t, st.tomorrow);
-      const list = PD.suggestCore(depot, occ, plate, dep, dm, { washing, washRes: st.washRes, now: t });
+      const planned = PD.planRowFor(st.plan, plate, t);
+      const list = PD.suggestCore(depot, occ, plate, dep, dm, { washing, washRes: st.washRes, now: t, planned: planned && planned.slot, plannedAlt: planned && planned.alt });
       if (!list.length) return null;
       occ[list[0].slot] = plate;
-      return { best: list[0], dep };
+      const alt = list.slice(1).find((x) => !x.reasons.some((r) => r.lv === "bad")); // 備用車位：不擋車、不被擋
+      return { best: list[0], alt: alt ? alt.slot : null, dep };
     };
     const lvOf = (reasons) =>
       reasons.some((r) => r.lv === "bad") ? "bad" : reasons.some((r) => r.lv === "warn") ? "warn" : "ok";
@@ -544,10 +582,10 @@
         if (slotOf(e.plate)) continue;
         sum.arrivals++;
         const r = placeBest(e.plate, e.t);
-        if (!r) { sum.overflow++; push(e, "bad", `${e.plate} 回場，沒有空位`); continue; }
+        if (!r) { sum.overflow++; push(e, "bad", `${e.plate} 回場，沒有空位`, { out: e.out }); continue; }
         const nt = PD.nextTrip(st.schedule, e.plate, e.t, false, st.tomorrow);
         push(e, lvOf(r.best.reasons), `${e.plate} 回場 → ${r.best.slot}（${isFinite(r.dep) ? `下次出車 ${PD.m2t(r.dep)}${nt && nt.route ? " " + nt.route : ""}` : "明天休班"}）`, {
-          slot: r.best.slot, reasons: r.best.reasons.map((x) => x.t),
+          slot: r.best.slot, alt: r.alt, out: e.out, reasons: r.best.reasons.map((x) => x.t),
         });
       } else if (e.type === "washStart") {
         washing = true;
