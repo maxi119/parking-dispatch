@@ -2,6 +2,8 @@
 
 傳統場站（客運、遊覽車）的停車調度輔助工具：依下一班出車時間建議停車位置，避免擋車和被擋。規劃細節見 [PLAN.md](PLAN.md)。
 
+線上試用：<https://maxi119.github.io/parking-dispatch/>（資料只存在自己的瀏覽器）
+
 ## 使用方式
 
 直接用瀏覽器（Chrome、Edge）開啟 `index.html`，不需要安裝。資料存在這台電腦的瀏覽器裡。
@@ -52,6 +54,10 @@ node tests/engine.test.js
 | `js/engine.js` | 出車檢查、衝突評估、入庫建議、整場重排、模擬 |
 | `js/demo.js` | 範例時刻表 |
 | `js/app.js` | 畫面與操作 |
+
+## 贊助
+
+覺得好用的話，歡迎到 [portaly.cc/maxi119](https://portaly.cc/maxi119) 贊助作者。
 
 ## 版權
 
