@@ -1616,6 +1616,11 @@
     $("#route-legend").innerHTML = S.routes.length
       ? `<span class="muted">車位上方色帶＝下一班路線：</span>` + S.routes.map((r) => routeChip(r.name)).join("") : "";
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === ui.tab));
+    // 「衝突」分頁的紅點：會被擋的車＋應已出車還在場內的車
+    const cfN = view.ev.conflicts + (view.overdue ? view.overdue.size : 0);
+    const cfTab = document.querySelector('.tabs [data-tab="conflicts"]');
+    cfTab.innerHTML = "衝突" + (cfN ? `<span class="tab-dot">${cfN}</span>` : "");
+    cfTab.title = cfN ? `會被擋 ${view.ev.conflicts} 台${view.overdue && view.overdue.size ? `、應已出車 ${view.overdue.size} 台` : ""}` : "";
     const panel = $("#panel");
     const sc0 = panel.querySelector(".scroll");
     const keep = { p: panel.scrollTop, s: sc0 ? sc0.scrollTop : 0 };

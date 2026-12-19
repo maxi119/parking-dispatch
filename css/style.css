@@ -169,3 +169,5 @@ table.sched tr.editing td { background: #e0f2fe; }
 .auto-log li .t { color: #64748b; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .auto-log li .row { margin: 4px 0 0; }
 table.sched tr.bad td { background: #fef2f2; color: #b91c1c; }
+/* 分頁上的紅點（衝突數） */
+.tab-dot { display: inline-block; min-width: 16px; height: 16px; line-height: 16px; padding: 0 4px; margin-left: 4px; border-radius: 999px; background: #dc2626; color: #fff; font-size: 10.5px; font-weight: 700; text-align: center; vertical-align: 1px; box-sizing: border-box; }
