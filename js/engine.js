@@ -517,6 +517,6 @@
       moved: re.unplaced.length ? 0 : re.moved.length,
     };
 
-    return { t0, tEnd, startOcc: Object.assign({}, st.occ), log, sum, washWindows, finalOcc: occ, night: night2 };
+    return { t0, tEnd, washing, startOcc: Object.assign({}, st.occ), log, sum, washWindows, finalOcc: occ, night: night2 };
   };
 })(typeof window !== "undefined" ? window : globalThis);

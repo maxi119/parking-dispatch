@@ -161,3 +161,10 @@ table.sched tr.editing td { background: #e0f2fe; }
 .card.impact .link { position: absolute; top: 4px; right: 6px; border: 0; background: none; color: #64748b; cursor: pointer; }
 .selection .card.impact { display: block; }
 .site-footer a { color: #0f766e; }
+/* 範例資料提示、動態紀錄 */
+.banner { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 13px; }
+.banner[hidden] { display: none; }
+.auto-log { list-style: none; margin: 6px 0; padding: 0; }
+.auto-log li { border-bottom: 1px solid #f1f5f9; padding: 6px 2px; font-size: 13px; }
+.auto-log li .t { color: #64748b; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.auto-log li .row { margin: 4px 0 0; }
