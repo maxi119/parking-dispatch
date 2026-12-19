@@ -531,7 +531,7 @@
     const inside = inDepot();
     const outside = allPlates().filter((x) => !inside.has(x));
     const soon = S.schedule
-      .filter((r) => r.back != null && !r.off && !inside.has(r.plate) && r.back >= S.now - 30 && r.back <= S.now + 120)
+      .filter((r) => r.back != null && !r.off && !inside.has(r.plate) && r.back >= S.now && r.back <= S.now + 30)
       .sort((a, b) => a.back - b.back);
     const empties = depot.order.filter((id) => !S.occ[id] && !(S.washing && depot.slots[id].zoneType === "wash")).length;
     let h = `<h3>車輛回場</h3>
@@ -541,7 +541,7 @@
       <button id="arr-go" class="primary">建議車位</button></div>
       <div class="muted">空位 ${empties} 個。可停：${outside.length} 台不在場內。</div>`;
     if (soon.length) {
-      h += `<div class="row"><span class="muted">即將回場：</span><span class="chips">${soon
+      h += `<div class="row"><span class="muted">30 分鐘內回場：</span><span class="chips">${soon
         .map((r) => { const pr = PD.planRowFor(S.plan, r.plate, r.back); return `<button data-soon="${esc(r.plate)}" data-t="${r.back}">${esc(r.plate)} ${PD.m2t(r.back)}${pr && pr.slot ? " → " + pr.slot : ""}</button>`; }).join("")}</span></div>`;
     }
     const sg = ui.suggestion;
