@@ -887,7 +887,8 @@
   /* 自動照時刻表：實際時間模式下，出車時間到就出場、回場時間到就停進第一建議車位；
      現場不同時再手動修正（「動態」分頁）。設定存在這台電腦 */
   const AUTO_KEY = "pd.auto";
-  const autoOn = () => localStorage.getItem(AUTO_KEY) !== "off";
+  // 多人模式：場站人員不自動處理（由調度員那邊處理，再同步過來），避免多台同時寫入
+  const autoOn = () => localStorage.getItem(AUTO_KEY) !== "off" && !document.body.classList.contains("role-yard");
   let autoLog = []; // 最近自動處理的事件（新的在前）
   /* 從 from 推進到 to，照時刻表處理出車、回場、預約洗車。回傳處理的事件 */
   function autoCatchUp(from, to) {
