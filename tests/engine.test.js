@@ -226,13 +226,13 @@ test("跨午夜回場：回場早於出車視為隔天，模擬算到最晚回�
   assert.strictEqual(PD.nextDep(r.rows, "301", T("24:40")), T("22:30") + 1440);
 });
 
-test("實際時間換算營運日：過午夜算「翌」，到第一班前才換日", () => {
-  const ds = T("05:00");
-  assert.strictEqual(PD.operatingMinute(T("15:30"), T("15:29"), ds), T("15:30"));
-  assert.strictEqual(PD.operatingMinute(T("00:05"), T("23:55"), ds), T("24:05")); // 剛過午夜
-  assert.strictEqual(PD.operatingMinute(T("02:00"), T("24:05"), ds), T("26:00")); // 半夜
-  assert.strictEqual(PD.operatingMinute(T("05:00"), T("28:59"), ds), T("05:00")); // 新的一天
-  assert.strictEqual(PD.operatingMinute(T("01:00"), T("04:30"), ds), T("01:00")); // 早上開系統
+test("實際時間換算營運日：00:00–03:59 算前一天的「翌」，04:00 換日", () => {
+  assert.strictEqual(PD.operatingMinute(T("15:30")), T("15:30"));
+  assert.strictEqual(PD.operatingMinute(T("00:05")), T("24:05"));
+  assert.strictEqual(PD.operatingMinute(T("03:59")), T("27:59"));
+  assert.strictEqual(PD.operatingMinute(T("04:00")), T("04:00"));
+  assert.strictEqual(PD.opDateOf(new Date(2026, 11, 20, 2, 30)), "2026-12-19"); // 半夜 02:30 還是 19 日的營運日
+  assert.strictEqual(PD.opDateOf(new Date(2026, 11, 20, 4, 0)), "2026-12-20");
 });
 
 test("移動影響：列出變成會被擋、不再被擋的車", () => {
@@ -255,6 +255,65 @@ test("移動影響：列出變成會被擋、不再被擋的車", () => {
   const wid = depot.washSlots[0];
   r = PD.moveImpact(depot, {}, { [wid]: "303" }, { "303": T("11:00") }, { washRes: { from: T("10:00"), to: T("11:00") }, now: T("08:00") });
   assert.strictEqual(r.items[0].kind, "wash");
+});
+
+test("換日時間 04:00：00:30 出車算前一天的「翌」", () => {
+  const r = PD.parseCSV("306,05:30,08:00\n306,23:00,23:50\n306,00:30,02:00\n307,03:59,04:30");
+  assert.deepStrictEqual(r.rows.map((x) => [PD.m2t(x.out), PD.m2t(x.back)]),
+    [["05:30", "08:00"], ["23:00", "23:50"], ["翌00:30", "翌02:00"], ["翌03:59", "翌04:30"]]);
+  assert.strictEqual(PD.dayStart(r.rows.filter((x) => x.plate === "306")), T("05:00"));
+  // 匯出再匯入不變
+  const key = (rows) => rows.map((x) => [x.plate, x.out, x.back].join("|")).sort();
+  assert.deepStrictEqual(key(PD.parseCSV(PD.toCSV(r.rows)).rows), key(r.rows));
+});
+
+test("連班：兩筆（第一筆回場空白）、兩筆（第二筆只填回場）、一筆不回站", () => {
+  // 第一筆回場空白、第二筆有出有回：照原樣
+  let r = PD.parseCSV("301,06:00,,路線 1,連班不回站\n301,09:00,12:00,路線 2");
+  assert.strictEqual(r.rows.length, 2);
+  let sim = PD.simulate(depot, { occ: { "C1": "301" }, schedule: r.rows, washing: false, washRes: null }, T("05:00"));
+  assert.strictEqual(sim.sum.departures, 1);
+  assert.strictEqual(sim.sum.arrivals, 1);
+  assert.deepStrictEqual(PD.scheduleIssues(r.rows), { noReturn: [], overlaps: [] }); // 連班那筆不算重疊
+  // 第二筆只填回場：接到前一筆
+  r = PD.parseCSV("302,06:00,,路線 1,連班\n303,07:00,08:00\n302,,12:00,路線 2,回站\n302,14:00,,\n302,,01:30");
+  assert.deepStrictEqual(r.errors, []);
+  assert.deepStrictEqual(r.rows.filter((x) => x.plate === "302").map((x) => [PD.m2t(x.out), PD.m2t(x.back)]),
+    [["06:00", "12:00"], ["14:00", "翌01:30"]]);
+  // 找不到可以接的班次
+  r = PD.parseCSV("304,06:00,09:00\n304,,12:00");
+  assert.strictEqual(r.errors.length, 1);
+  // 一筆、回場空白、後面沒有班次：出場維修，不回站 → 列出提醒
+  r = PD.parseCSV("305,06:00,,,出場維修\n306,06:00,08:00");
+  const is = PD.scheduleIssues(r.rows);
+  assert.deepStrictEqual(is.noReturn.map((x) => x.plate), ["305"]);
+  sim = PD.simulate(depot, { occ: { "C1": "305" }, schedule: r.rows, washing: false, washRes: null }, T("05:00"));
+  assert.ok(!Object.values(sim.finalOcc).includes("305"));
+});
+
+test("重複資料：同車同出車時間只留最後一筆；時間重疊列出提醒", () => {
+  const rows = PD.parseCSV("304,06:00,09:00,路線 1\n305,07:00,08:00\n304,06:00,09:30,路線 2").rows;
+  const d = PD.dedupeSchedule(rows);
+  assert.strictEqual(d.removed, 1);
+  assert.deepStrictEqual(d.rows.map((x) => [x.plate, x.back, x.route]), [["305", T("08:00"), ""], ["304", T("09:30"), "路線 2"]]);
+  const ov = PD.scheduleIssues(PD.parseCSV("305,06:00,09:00\n305,08:00,10:00\n306,06:00,07:00\n306,07:00,08:00").rows).overlaps;
+  assert.deepStrictEqual(ov.map(([a, b]) => [a.plate, PD.m2t(a.out), PD.m2t(b.out)]), [["305", "06:00", "08:00"]]); // 剛好接上不算
+});
+
+test("平日、週六、週日、假日：依日期選時刻表，缺的往下找", () => {
+  const hol = new Set(["2026-10-10"]);
+  assert.strictEqual(PD.dayTypeOf(new Date(2026, 11, 18), hol), "weekday"); // 週五
+  assert.strictEqual(PD.dayTypeOf(new Date(2026, 11, 19), hol), "sat");
+  assert.strictEqual(PD.dayTypeOf(new Date(2026, 11, 20), hol), "sun");
+  assert.strictEqual(PD.dayTypeOf(new Date(2026, 9, 10), hol), "holiday"); // 國慶日（週六）算假日
+  const sc = [{ plate: "1", out: 360, back: 400 }];
+  const saves = { 平日版: { dayType: "weekday", schedule: sc }, 週日版: { dayType: "sun", schedule: sc }, 其他: { schedule: sc } };
+  assert.strictEqual(PD.pickSave(saves, "weekday"), "平日版");
+  assert.strictEqual(PD.pickSave(saves, "sat"), "平日版"); // 沒有週六版 → 平日版
+  assert.strictEqual(PD.pickSave(saves, "holiday"), "週日版"); // 沒有假日版 → 週日版
+  saves.假日版 = { dayType: "holiday", schedule: sc };
+  assert.strictEqual(PD.pickSave(saves, "holiday"), "假日版");
+  assert.strictEqual(PD.pickSave({ 其他: { schedule: sc } }, "weekday"), null);
 });
 
 console.log(`\n全部 ${passed} 項通過`);

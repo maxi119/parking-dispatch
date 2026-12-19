@@ -704,6 +704,13 @@
     // 送廠、維修、停駛的車，時刻表上還有沒處理的班次（例如剛匯入新班表）
     const pending = abn.map((pl) => ({ pl, n: S.schedule.filter((r) => r.plate === pl && !r.off && r.out >= S.now).length })).filter((x) => x.n);
     const normalPlates = allPlates().filter((x) => !vehStatus(x));
+    const issues = PD.scheduleIssues(S.schedule);
+    const overlapSet = new Set(issues.overlaps.flat());
+    const noRetSet = new Set(issues.noReturn);
+    const issueBox = issues.noReturn.length || issues.overlaps.length ? `<div class="card">
+      ${issues.noReturn.length ? `<div><b>出車後不回站</b>（沒有回場時間、後面也沒有班次，例如出場維修）：${issues.noReturn.map((r) => `${esc(r.plate)}（${PD.m2t(r.out)} 出車）`).join("、")}</div>` : ""}
+      ${issues.overlaps.length ? `<div style="color:${COLOR.badS}"><b>時間重疊</b>（前一班還沒回場，下一班就要出車，請修正）：${issues.overlaps
+        .map(([a, b]) => `${esc(a.plate)} ${PD.m2t(a.out)}–${PD.m2t(a.back)} 和 ${PD.m2t(b.out)}`).join("、")}</div>` : ""}</div>` : "";
     const vp = ui.vehPlate || "";
     let edBox = "";
     if (typeof ui.editRow === "number" && !S.schedule[ui.editRow]) ui.editRow = null;
@@ -718,20 +725,22 @@
           .map((x) => `<option ${x.name === r.route ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
           <label>備註 <input id="ed-note" size="12" value="${esc(r.note || "")}"></label>
           <label><input type="checkbox" id="ed-off" ${r.off ? "checked" : ""}> 停開</label></div>
-        <div class="muted">回場空白＝連班不回站；回場早於出車＝隔天回場。</div>
+        <div class="muted">回場空白＝連班或不回站；回場早於出車＝隔天回場；00:00–03:59 算前一天半夜。</div>
         <div class="row"><button id="ed-save" class="primary">儲存</button>${isNew ? "" : `<button id="ed-del" class="danger">刪除這班</button>`}<button id="ed-cancel">取消</button></div>
         <datalist id="plates-all">${allPlates().map((x) => `<option value="${esc(x)}">`).join("")}</datalist></div>`;
     }
     const saves = getSaves();
     const saveNames = Object.keys(saves).filter((n) => saves[n].schedule && saves[n].schedule.length).sort();
-    const ndBox = ui.newDay ? `<div class="card hl"><b>開始新的一天</b>
+    const nd = nextOpDate(), ndType = PD.dayTypeOf(nd, getHolidays()), ndPick = PD.pickSave(saves, ndType);
+    const ndBox = ui.newDay ? `<div class="card hl"><b>開始新的一天</b>（${nd.getMonth() + 1}/${nd.getDate()} ${PD.DAY_TYPES[ndType]}）
       <div class="row"><label>時刻表 <select id="nd-src"><option value="">沿用目前的時刻表（含今天的修改）</option>${saveNames
-        .map((n) => `<option value="${esc(n)}">存檔：${esc(n)}（${saves[n].schedule.length} 班）</option>`).join("")}</select></label></div>
+        .map((n) => `<option value="${esc(n)}" ${n === ndPick ? "selected" : ""}>存檔：${esc(n)}${saves[n].dayType ? "【" + PD.DAY_TYPES[saves[n].dayType] + "】" : ""}（${saves[n].schedule.length} 班）</option>`).join("")}</select></label></div>
+      ${ndPick ? "" : `<div class="muted">還沒有標示${PD.DAY_TYPES[ndType]}要用哪份時刻表，可以在「存檔」分頁設定。</div>`}
       <label><input type="checkbox" id="nd-wash" ${S.washRes ? "checked" : "disabled"}> 清除今天的預約洗車</label>
       <div class="muted">停車位置不變，時間會設在新時刻表第一班出車前。送廠、維修中的車維持原狀態。平日版、假日版可以先在「存檔」分頁存好。</div>
       <div class="row"><button id="nd-go" class="primary">開始</button><button id="nd-cancel">取消</button></div></div>` : "";
     p.innerHTML = `${ndBox}<h3>出車時刻表</h3>
-      <div class="muted">${plates.length} 台車、${S.schedule.length} 班次。格式：車號,出車時間,回場時間,路線,備註；回場空白代表連班不回站。有標題列時依標題對欄位，順序可以不同。</div>
+      <div class="muted">${S.scheduleName ? `目前用「${esc(S.scheduleName)}」。` : ""}${plates.length} 台車、${S.schedule.length} 班次。00:00–03:59 的時間算前一天半夜（翌）。格式：車號,出車時間,回場時間,路線,備註；回場空白代表連班不回站。有標題列時依標題對欄位，順序可以不同。</div>
       ${ui.offerGen ? `<div class="card hl"><b>時刻表已更新。</b>要依新時刻表重新產生停車配置嗎？會清空場內，把時刻表上的 ${plates.length} 台車全部排進車位（收班後全部回場的狀態）。
         <div class="row"><button id="sc-gen2" class="primary">產生停車配置</button><button id="sc-nogen">先不用</button></div></div>` : ""}
       <div class="row">
@@ -760,6 +769,7 @@
         <div class="row"><button id="vh-apply" class="primary">套用</button></div>
       </details>
       ${edBox}
+      ${issueBox}
       <details><summary>從 Excel 貼上</summary>
         <textarea id="sc-paste" rows="6" placeholder="車號	出車時間	回場時間	路線	備註&#10;301	06:10	09:40	路線 1"></textarea>
         <div class="row"><button id="sc-apply" class="primary">取代時刻表</button><button id="sc-append">加到時刻表後面</button></div>
@@ -776,9 +786,9 @@
       <div class="muted">點一列可以修改或刪除。</div>
       <div class="scroll" style="margin-top:4px"><table class="sched"><tr><th>車號</th><th>出車</th><th>回場</th><th>路線</th><th>備註</th><th>狀態</th></tr>${rows
         .map((r) => {
-          const state = r.off ? "停開" : r.out <= S.now && (r.back == null || r.back > S.now) ? "出車中" : r.out > S.now ? "" : "已完成";
+          const state = r.off ? "停開" : overlapSet.has(r) ? "時間重疊" : noRetSet.has(r) ? "不回站" : r.out <= S.now && (r.back == null || r.back > S.now) ? "出車中" : r.out > S.now ? "" : "已完成";
           const idx = S.schedule.indexOf(r);
-          return `<tr data-ed="${idx}" class="${r.off ? "off" : ""} ${ui.editRow === idx ? "editing" : ""}"><td>${esc(r.plate)}</td><td>${PD.m2t(r.out)}</td><td>${r.back == null ? "—" : PD.m2t(r.back)}</td><td>${r.route ? routeChip(r.route) : ""}</td><td>${esc(r.note || "")}</td><td class="muted">${state}</td></tr>`;
+          return `<tr data-ed="${idx}" class="${r.off ? "off" : ""} ${overlapSet.has(r) ? "bad" : ""} ${ui.editRow === idx ? "editing" : ""}"><td>${esc(r.plate)}</td><td>${PD.m2t(r.out)}</td><td>${r.back == null ? "—" : PD.m2t(r.back)}</td><td>${r.route ? routeChip(r.route) : ""}</td><td>${esc(r.note || "")}</td><td class="muted">${state}</td></tr>`;
         }).join("")}</table></div>`;
     $("#sc-import").onclick = () => $("#file-csv").click();
     $("#sc-export").onclick = () => download("時刻表.csv", "\uFEFF" + PD.toCSV(S.schedule), "text/csv");
@@ -882,7 +892,7 @@
   function realNow(prev) {
     const d = new Date();
     const m = d.getHours() * 60 + d.getMinutes();
-    return PD.operatingMinute(m, prev, PD.dayStart(S.schedule));
+    return PD.operatingMinute(m);
   }
   /* 自動照時刻表：實際時間模式下，出車時間到就出場、回場時間到就停進第一建議車位；
      現場不同時再手動修正（「動態」分頁）。設定存在這台電腦 */
@@ -892,11 +902,8 @@
   let autoLog = []; // 最近自動處理的事件（新的在前）
   /* 從 from 推進到 to，照時刻表處理出車、回場、預約洗車。回傳處理的事件 */
   function autoCatchUp(from, to) {
-    if (!autoOn() || to === from) return [];
-    let ranges;
-    if (to > from) ranges = [[from, to]];
-    else if (from >= 1440 || from - to > 720) ranges = [[from, Math.max(from, PD.dayEnd(S.schedule))], [-1, to]]; // 換了一天
-    else return []; // 時間小幅倒退（例如手動調過頭）：不重複處理
+    if (!autoOn() || to <= from) return [];
+    const ranges = [[from, to]];
     const events = [];
     let undone = false;
     for (const [a, b] of ranges) {
@@ -926,14 +933,34 @@
     if (clockMode() !== "manual") { localStorage.setItem(CLOCK_KEY, "manual"); toast("已改成手動時間；要回到實際時間請按時鐘旁的「改回實際時間」"); }
     S.now = t;
   }
+  /* 時鐘從 S.now 走到 t：照時刻表補做出車回場；換了一天（過了換日時間）就換成當天該用的時刻表 */
+  function advanceClock(t) {
+    const from = S.now, res = { events: [], newDay: false, switched: null };
+    // 營運日日期存在這台電腦（不跟著規劃檔、不同步），電腦關機過夜也認得出換了一天
+    const today = PD.opDateOf(new Date()), last = localStorage.getItem("pd.opdate");
+    localStorage.setItem("pd.opdate", today);
+    if (last && last !== today) {
+      res.newDay = true;
+      res.events = autoCatchUp(from, Math.max(from, PD.dayEnd(S.schedule))); // 前一天剩下的（半夜回場）
+      res.switched = switchDaySchedule(new Date());
+      res.events = res.events.concat(autoCatchUp(-1, t));
+    } else if (t > from) res.events = autoCatchUp(from, t);
+    S.now = t;
+    return res;
+  }
+  function clockToast(res, fallback) {
+    if (res.newDay) {
+      const d = new Date();
+      toast(`新的營運日（${d.getMonth() + 1}/${d.getDate()} ${PD.DAY_TYPES[PD.dayTypeOf(d, getHolidays())]}）：${res.switched ? `換成「${res.switched}」時刻表` : "沿用目前的時刻表（沒有標示這一天要用的存檔）"}${res.events.length ? `；自動出場、回場 ${res.events.length} 筆` : ""}`);
+    } else if (res.events.length) autoToast(res.events);
+    else if (fallback) toast(fallback);
+  }
   function useRealClock() {
     localStorage.setItem(CLOCK_KEY, "real");
-    const t = realNow(S.now);
     invalidate();
-    const ev = autoCatchUp(S.now, t);
-    S.now = t;
+    const res = advanceClock(realNow(S.now));
     render();
-    if (ev.length) autoToast(ev); else toast(`已改回實際時間 ${PD.m2t(S.now)}`);
+    clockToast(res, `已改回實際時間 ${PD.m2t(S.now)}`);
   }
   function tickClock() {
     if (clockMode() !== "real" || play.on || anim) return;
@@ -941,12 +968,35 @@
     if (t === S.now) return;
     const a = document.activeElement;
     if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== "now") return; // 正在輸入，下一輪再更新
-    const rolled = S.now >= 1440 && t < 1440;
-    const ev = autoCatchUp(S.now, t);
-    S.now = t;
+    const res = advanceClock(t);
     render();
-    if (rolled) toast("新的營運日開始了（沿用目前的時刻表；要換平日版、假日版請按「新的一天」）");
-    else autoToast(ev);
+    clockToast(res);
+  }
+
+  /* ---------- 國定假日、依日期選時刻表 ---------- */
+  const HOLI_KEY = "pd.holidays";
+  function getHolidays() {
+    return new Set((localStorage.getItem(HOLI_KEY) || "").split(/\s+/).filter(Boolean));
+  }
+  /* 依日期換成該用的時刻表（存檔標示的平日、週六、週日、假日版）；沒有標示就不換，回傳存檔名稱 */
+  function switchDaySchedule(date) {
+    const name = PD.pickSave(getSaves(), PD.dayTypeOf(date, getHolidays()));
+    if (!name) return null;
+    const rows = scheduleFromSave(name);
+    if (!rows || !rows.length) return null;
+    pushUndo();
+    S.schedule = rows;
+    S.scheduleName = name;
+    delete S.demo;
+    ensureRoutes();
+    invalidate();
+    return name;
+  }
+  /* 「新的一天」要準備的是哪一天：中午以後按就是明天，之前是今天 */
+  function nextOpDate() {
+    const d = new Date();
+    if (d.getHours() >= 12) d.setDate(d.getDate() + 1);
+    return d;
   }
 
   /* ---------- 換日、只載入存檔的時刻表 ---------- */
@@ -961,6 +1011,7 @@
     if (!rows || !rows.length) { toast("這份時刻表是空的"); return; }
     pushUndo();
     S.schedule = rows;
+    if (src) S.scheduleName = src;
     delete S.demo;
     ensureRoutes();
     const shop = Object.keys(S.vehicles).filter((p) => vehStatus(p) === "shop");
@@ -981,6 +1032,8 @@
     if (!rows) { toast("這個存檔沒有時刻表"); return; }
     pushUndo();
     S.schedule = rows;
+    S.scheduleName = name;
+    delete S.demo;
     ensureRoutes();
     ui.editRow = null;
     invalidate(); render();
@@ -990,12 +1043,13 @@
   /* ---------- 時刻表單筆編輯 ---------- */
   function saveRow(idx) {
     const plate = $("#ed-plate").value.trim();
-    const out = PD.t2m($("#ed-out").value);
-    let back = $("#ed-back").value ? PD.t2m($("#ed-back").value) : null;
+    const out = PD.opTime(PD.t2m($("#ed-out").value));
+    let back = $("#ed-back").value ? PD.opTime(PD.t2m($("#ed-back").value)) : null;
     if (!plate) { toast("請填車號"); return; }
     if (out == null) { toast("請填出車時間"); return; }
     if (back != null && back <= out) back += 1440; // 隔天回場
     const old = idx === "new" ? {} : S.schedule[idx];
+    if (S.schedule.some((r) => r !== old && r.plate === plate && r.out === out)) { toast(`${plate} 已經有 ${PD.m2t(out)} 出車的班次`); return; }
     const row = Object.assign({}, old, { plate, out, back, route: $("#ed-route").value, note: $("#ed-note").value.trim() });
     if ($("#ed-off").checked) row.off = true; else delete row.off;
     if (old.plate && old.plate !== plate) delete row.from;
@@ -1075,13 +1129,22 @@
   }
 
   function setSchedule(rows, errors) {
+    const d = PD.dedupeSchedule(rows);
+    rows = d.rows;
     S.schedule = rows;
+    delete S.scheduleName;
     delete S.demo;
     ensureRoutes();
     ui.editRow = null;
     ui.offerGen = rows.length > 0;
     invalidate(); render();
-    toast(`已匯入 ${rows.length} 班次${errors && errors.length ? `，${errors.length} 行有問題（見主控台）` : ""}`);
+    const is = PD.scheduleIssues(rows);
+    const parts = [`已匯入 ${rows.length} 班次`];
+    if (d.removed) parts.push(`刪掉重複 ${d.removed} 筆`);
+    if (errors && errors.length) parts.push(`${errors.length} 行看不懂：${errors.slice(0, 2).join("；")}${errors.length > 2 ? "…（見主控台）" : ""}`);
+    if (is.noReturn.length) parts.push(`${is.noReturn.length} 台出車後不回站`);
+    if (is.overlaps.length) parts.push(`${is.overlaps.length} 組時間重疊`);
+    toast(parts.join("；") + (is.noReturn.length || is.overlaps.length ? "（見時刻表）" : ""));
     if (errors && errors.length) console.warn(errors.join("\n"));
   }
 
@@ -1141,8 +1204,14 @@
       <div class="row"><input id="sv-name" placeholder="名稱，例如：平日版" size="16"><button id="sv-save" class="primary">儲存</button></div>
       ${names.length ? `<table><tr><th>名稱</th><th>儲存時間</th><th></th></tr>${names
         .map((n) => `<tr><td>${esc(n)}</td><td class="muted">${esc(saves[n].savedAt || "")}</td><td>
+          <select data-dt="${esc(n)}" title="哪一種日子用這份時刻表（換日時自動換）"><option value="">用於…</option>${Object.keys(PD.DAY_TYPES)
+            .map((k) => `<option value="${k}" ${saves[n].dayType === k ? "selected" : ""}>${PD.DAY_TYPES[k]}</option>`).join("")}</select>
           <button data-load="${esc(n)}" title="時刻表、停車位置、場站設定全部換成存檔">全部載入</button>
           <button data-sched="${esc(n)}" title="只換時刻表，停車位置不變">只載入時刻表</button> <button class="danger" data-del="${esc(n)}">刪除</button></td></tr>`).join("")}</table>` : `<div class="muted">還沒有存檔。</div>`}
+      <h3 style="margin-top:16px">平日、週六、週日、假日</h3>
+      <div class="muted">在上面每份存檔選「用於」平日、週六、週日或假日。實際時間模式下，過了換日時間（04:00）會自動換成當天的時刻表；沒有週六、週日版就用平日版，沒有假日版就用週日版。</div>
+      <label>國定假日（一行一個日期，例如 2027-01-01）<textarea id="sv-holi" rows="4" placeholder="2027-01-01">${[...getHolidays()].sort().join("\n")}</textarea></label>
+      <div class="row"><button id="sv-holi-save">儲存假日</button><span class="muted">今天是 ${PD.DAY_TYPES[PD.dayTypeOf(new Date(), getHolidays())]}${(() => { const n = PD.pickSave(saves, PD.dayTypeOf(new Date(), getHolidays())); return n ? `，用「${esc(n)}」` : "，還沒有指定時刻表"; })()}</span></div>
       <h3 style="margin-top:16px">檔案</h3>
       <div class="muted">匯出成檔案可以備份，或給另一台電腦使用。</div>
       <div class="row"><button id="sv-export">匯出目前規劃</button><button id="sv-import">匯入規劃檔</button></div>
@@ -1162,6 +1231,24 @@
       toast(`已載入「${b.dataset.load}」`);
     }));
     p.querySelectorAll("[data-sched]").forEach((b) => (b.onclick = () => loadScheduleOnly(b.dataset.sched)));
+    p.querySelectorAll("[data-dt]").forEach((sel) => (sel.onchange = () => {
+      const all = getSaves();
+      if (!all[sel.dataset.dt]) return;
+      if (sel.value) all[sel.dataset.dt].dayType = sel.value; else delete all[sel.dataset.dt].dayType;
+      localStorage.setItem(SAVES, JSON.stringify(all));
+      render();
+      toast(sel.value ? `「${sel.dataset.dt}」用於${PD.DAY_TYPES[sel.value]}` : `「${sel.dataset.dt}」不指定日子`);
+    }));
+    $("#sv-holi-save").onclick = () => {
+      const bad = [], days = [];
+      for (const x of $("#sv-holi").value.split(/[\s,，]+/).filter(Boolean)) {
+        const m = x.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+        if (m) days.push(`${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`); else bad.push(x);
+      }
+      localStorage.setItem(HOLI_KEY, [...new Set(days)].sort().join("\n"));
+      render();
+      toast(`已儲存 ${new Set(days).size} 個假日${bad.length ? `；看不懂：${bad.join("、")}` : ""}`);
+    };
     p.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => {
       if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "確定刪除？"; return; }
       const all = getSaves(); delete all[b.dataset.del];
@@ -1702,9 +1789,9 @@
 
   load();
   bind();
-  let bootEvents = [];
-  if (clockMode() === "real") { const t = realNow(S.now); bootEvents = autoCatchUp(S.now, t); S.now = t; }
+  let bootRes = null;
+  if (clockMode() === "real") bootRes = advanceClock(realNow(S.now));
   render();
-  autoToast(bootEvents);
+  if (bootRes) clockToast(bootRes);
   setInterval(tickClock, 15000);
 })();

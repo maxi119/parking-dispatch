@@ -168,3 +168,4 @@ table.sched tr.editing td { background: #e0f2fe; }
 .auto-log li { border-bottom: 1px solid #f1f5f9; padding: 6px 2px; font-size: 13px; }
 .auto-log li .t { color: #64748b; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .auto-log li .row { margin: 4px 0 0; }
+table.sched tr.bad td { background: #fef2f2; color: #b91c1c; }
