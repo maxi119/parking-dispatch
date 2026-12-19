@@ -235,4 +235,26 @@ test("實際時間換算營運日：過午夜算「翌」，到第一班前才�
   assert.strictEqual(PD.operatingMinute(T("01:00"), T("04:30"), ds), T("01:00")); // 早上開系統
 });
 
+test("移動影響：列出變成會被擋、不再被擋的車", () => {
+  const before = { "B1-01": "301", "B2-01": "302" }; // 302 在後排
+  const dm = { "301": T("06:00"), "302": T("07:00"), "303": T("06:30") };
+  // 303 停到 C1：沒有影響
+  let r = PD.moveImpact(depot, before, Object.assign({}, before, { "C1": "303" }), dm);
+  assert.strictEqual(r.items.length, 0);
+  // 302 改成 05:30 出車：被前排 301 擋住；把 301 移到 C1 後解除
+  const dm2 = Object.assign({}, dm, { "302": T("05:30") });
+  r = PD.moveImpact(depot, before, { "C1": "301", "B2-01": "302" }, dm2);
+  assert.deepStrictEqual(r.items.map((x) => [x.plate, x.kind]), [["302", "unblocked"]]);
+  assert.strictEqual(r.before.conflicts, 1);
+  assert.strictEqual(r.after.conflicts, 0);
+  // 反過來：301 停回前排，302 變成會被擋，並列出擋住的車
+  r = PD.moveImpact(depot, { "C1": "301", "B2-01": "302" }, before, dm2);
+  assert.strictEqual(r.items[0].kind, "blocked");
+  assert.strictEqual(r.items[0].blockers[0].plate, "301");
+  // 預約洗車 10:00 開始，07:00 才出車的車停進洗車區 → 提醒
+  const wid = depot.washSlots[0];
+  r = PD.moveImpact(depot, {}, { [wid]: "303" }, { "303": T("11:00") }, { washRes: { from: T("10:00"), to: T("11:00") }, now: T("08:00") });
+  assert.strictEqual(r.items[0].kind, "wash");
+});
+
 console.log(`\n全部 ${passed} 項通過`);
