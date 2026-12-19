@@ -160,3 +160,4 @@ table.sched tr.editing td { background: #e0f2fe; }
 .card.impact ul { margin: 4px 0 0; padding-left: 18px; }
 .card.impact .link { position: absolute; top: 4px; right: 6px; border: 0; background: none; color: #64748b; cursor: pointer; }
 .selection .card.impact { display: block; }
+.site-footer a { color: #0f766e; }
