@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2026 maxi119. All rights reserved. 版權所有，未經授權不得複製、修改或散布。 -->
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="copyright" content="© 2026 maxi119. All rights reserved.">
+  <title>使用說明 — 場站停車調度</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    body { font-size: 15px; line-height: 1.75; }
+    .doc { max-width: 860px; margin: 0 auto; padding: 8px 20px 40px; }
+    .doc h2 { font-size: 21px; margin: 36px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #e2e8f0; }
+    .doc h3 { font-size: 16px; margin: 22px 0 4px; }
+    .doc p, .doc li { margin: 4px 0; }
+    .doc ul, .doc ol { padding-left: 22px; }
+    .doc table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 14px; }
+    .doc th, .doc td { border: 1px solid #e2e8f0; padding: 5px 8px; text-align: left; vertical-align: top; }
+    .doc th { background: #f1f5f9; white-space: nowrap; }
+    .doc code, .doc pre { font-family: ui-monospace, Consolas, monospace; font-size: 13px; background: #f1f5f9; border-radius: 4px; }
+    .doc code { padding: 0 4px; }
+    .doc pre { padding: 8px 12px; overflow-x: auto; }
+    .toc { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 16px; margin-top: 16px; }
+    .toc ol { margin: 4px 0; columns: 2; }
+    .tip { background: #f0fdfa; border-left: 4px solid #0f766e; padding: 6px 12px; margin: 10px 0; border-radius: 0 6px 6px 0; }
+    .warn { background: #fffbeb; border-left: 4px solid #f59e0b; padding: 6px 12px; margin: 10px 0; border-radius: 0 6px 6px 0; }
+    .badge { display: inline-block; font-size: 12px; font-weight: normal; padding: 0 8px; border-radius: 999px; border: 1px solid; vertical-align: middle; margin-left: 6px; }
+    .badge.wip { color: #b45309; border-color: #fcd34d; background: #fffbeb; }
+    .badge.done { color: #15803d; border-color: #86efac; background: #f0fdf4; }
+    .badge.plan { color: #475569; border-color: #cbd5e1; background: #f8fafc; }
+    .back { margin-left: auto; }
+    .back a { color: inherit; }
+    @media (max-width: 640px) { .toc ol { columns: 1; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><h1>場站停車調度 — 使用說明</h1></div>
+    <div class="back"><a href="index.html"><button class="primary">回到調度畫面</button></a></div>
+  </header>
+
+  <div class="doc">
+    <p>這個工具依每台車<b>下一班的出車時間</b>建議停車位置：早出的停外面、晚出的停裡面，避免出車時被別台車擋住。</p>
+
+    <nav class="toc">
+      <b>目錄</b>
+      <ol>
+        <li><a href="#start">開始使用</a></li>
+        <li><a href="#screen">畫面介紹</a></li>
+        <li><a href="#daily">每天的流程</a></li>
+        <li><a href="#arrive">車輛回場：入庫建議</a></li>
+        <li><a href="#move">移車、對調、盤點</a></li>
+        <li><a href="#auto">自動照時刻表與動態修正</a></li>
+        <li><a href="#conflicts">衝突與應已出車</a></li>
+        <li><a href="#schedule">時刻表</a></li>
+        <li><a href="#vehicle">送廠、維修、停駛</a></li>
+        <li><a href="#days">平日、週六、週日、假日</a></li>
+        <li><a href="#wash">洗車區與休班車</a></li>
+        <li><a href="#sim">模擬出車與整場重排</a></li>
+        <li><a href="#saves">存檔、分享、場站設定</a></li>
+        <li><a href="#faq">常見問題</a></li>
+        <li><a href="#phase2">第二階段：多人協作</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="start">1. 開始使用</h2>
+    <ul>
+      <li>用電腦的 Chrome 或 Edge 開啟，不需要安裝。</li>
+      <li>資料存在<b>這台電腦的這個瀏覽器</b>裡，不會上傳。換電腦或換瀏覽器時，用「存檔」分頁的「匯出目前規劃」和「匯入規劃檔」搬資料。</li>
+      <li>第一次開啟時會載入<b>範例資料</b>（36 台車、約 130 班），時間停在清晨 04:30，畫面上方有提示。</li>
+      <li>要換成自己的資料：到「時刻表」分頁匯入時刻表，再按「依班表產生停車配置」。</li>
+    </ul>
+    <div class="tip">先用範例資料試試：按「照時刻表推進 30 分」幾次，看車輛出場、回場、停進建議車位的過程。</div>
+
+    <h2 id="screen">2. 畫面介紹</h2>
+    <h3>上方標頭</h3>
+    <table>
+      <tr><th>項目</th><th>用途</th></tr>
+      <tr><td>現在時間</td><td>系統用這個時間判斷哪些車該出車、哪些車已回場。過了午夜會顯示「翌」。</td></tr>
+      <tr><td>● 實際時間／手動時間</td><td>切換時鐘模式。實際時間跟著電腦時鐘走；調整時間或推進後會變成手動時間。</td></tr>
+      <tr><td>−30 分、+30 分</td><td>只調整時鐘，不移動車輛。</td></tr>
+      <tr><td>照時刻表推進 30 分</td><td>讓時間往後 30 分鐘，期間該出車的車出場，回場的車停進建議車位。</td></tr>
+      <tr><td>新的一天</td><td>換成新一天的時刻表，時間跳到第一班出車前，停車位置不變。</td></tr>
+      <tr><td>整場重排</td><td>依下一班出車時間，重新排場內所有車。</td></tr>
+      <tr><td>復原</td><td>取消上一步操作。</td></tr>
+      <tr><td>分享到 LINE</td><td>產生停車配置圖和文字摘要。</td></tr>
+    </table>
+
+    <h3>場站圖的顏色</h3>
+    <table>
+      <tr><th>顏色</th><th>意思</th></tr>
+      <tr><td><i class="sw ok"></i>綠框</td><td>直出，出車時前面沒有車擋</td></tr>
+      <tr><td><i class="sw slow"></i>橘框</td><td>要斜出，得來回倒車才出得去</td></tr>
+      <tr><td><i class="sw bad"></i>紅框</td><td>會被擋，出車前要先移開別台車</td></tr>
+      <tr><td><i class="sw soft"></i>橘色虛線</td><td>B 區停滿，進出較慢</td></tr>
+      <tr><td><i class="sw empty"></i>灰色</td><td>空位</td></tr>
+    </table>
+    <p>每台車上會顯示車號和下一班出車時間；車位下緣的色帶是下一班的路線。車上標「休班」表示今天或明天沒有班次；標「維修」「停駛」「送廠」表示車輛狀態異常。</p>
+    <p>點一台車，地圖下方會顯示它的下一班、會不會被擋、被誰擋。</p>
+
+    <h3>右側分頁</h3>
+    <table>
+      <tr><th>分頁</th><th>用途</th></tr>
+      <tr><td>入庫建議</td><td>車輛回場時，查詢建議停哪裡</td></tr>
+      <tr><td>動態</td><td>自動照時刻表的開關、處理紀錄，以及修正現場狀況</td></tr>
+      <tr><td>衝突</td><td>會被擋、要斜出、時間到了還沒出車的車。有問題時分頁上有紅點。</td></tr>
+      <tr><td>模擬出車</td><td>照時刻表模擬到收班，事先找出問題</td></tr>
+      <tr><td>時刻表</td><td>匯入、修改班次，車輛狀態，路線</td></tr>
+      <tr><td>洗車區</td><td>洗車開始／結束、預約洗車、可以洗車的時段</td></tr>
+      <tr><td>存檔</td><td>平日版、假日版存檔，國定假日，匯出匯入</td></tr>
+      <tr><td>場站設定</td><td>場站配置與擋車關係（通常由工程人員設定）</td></tr>
+    </table>
+
+    <h2 id="daily">3. 每天的流程</h2>
+    <ol>
+      <li><b>收班後（前一晚）</b>：按「整場重排」，照建議移車，再按「分享到 LINE」把配置圖貼到群組。</li>
+      <li><b>早上第一班前</b>：系統過了凌晨 4 點會自動換成當天的時刻表。也可以按「新的一天」手動換。</li>
+      <li><b>白天</b>：時鐘用實際時間，系統自動照時刻表出車、回場。現場和時刻表不同時，到「動態」分頁修正。</li>
+      <li><b>車輛回場</b>：看「入庫建議」，照建議車位停。停在別處時，在圖上拖曳成實際位置。</li>
+      <li><b>看到「衝突」分頁有紅點</b>：點進去看哪台車會被擋、時間到了還沒出車。</li>
+      <li><b>系統和現場對不上時</b>：用「盤點模式」逐格核對。</li>
+    </ol>
+
+    <h2 id="arrive">4. 車輛回場：入庫建議</h2>
+    <ol>
+      <li>到「入庫建議」分頁，輸入或點選回場的車號。</li>
+      <li>按「建議車位」，系統列出最適合的幾個車位，並寫出理由，例如「比隔壁那台晚出車」「停洗車區：預約洗車前會出車」。</li>
+      <li>按「停入」，或直接在圖上點建議的空位。</li>
+    </ol>
+    <p>建議依下一班出車時間計算。今天的班都跑完時，會看明天的時刻表；明天沒有班次的車（休班）會優先排進洗車區。</p>
+
+    <h2 id="move">5. 移車、對調、盤點</h2>
+    <h3>移動與對調</h3>
+    <ul>
+      <li><b>拖曳</b>：把車拖到空位就是移動，拖到另一台車上就是兩台對調。</li>
+      <li><b>點選</b>：點車，按「移動／對調」，再點空位或另一台車。</li>
+      <li>移動後，地圖下方會列出<b>影響</b>：哪些車變成會被擋、不再被擋、要斜出，或停在洗車區要在預約前移走。</li>
+    </ul>
+    <h3>盤點模式</h3>
+    <p>系統和現場對不上時（例如有人臨時移車沒有回報），用盤點把系統改成和現場一樣：</p>
+    <ol>
+      <li>按地圖下方的「盤點模式」。</li>
+      <li>系統依序跳到每一格，輸入現場停的車號（空位就留空），按 Enter 跳到下一格。</li>
+      <li>輸入的車號原本記在別格時，系統會自動對調。</li>
+      <li>核對過的車位會打綠色勾。全部做完按「結束盤點」。</li>
+    </ol>
+
+    <h2 id="auto">6. 自動照時刻表與動態修正</h2>
+    <p>時鐘是<b>實際時間</b>時，預設會自動照時刻表處理：出車時間到就出場，回場時間到就停進第一建議車位。處理過的事件列在「動態」分頁。</p>
+    <p>現場和時刻表不同時，在「動態」分頁修正：</p>
+    <table>
+      <tr><th>按鈕</th><th>什麼時候用</th></tr>
+      <tr><td>還沒出車</td><td>系統已讓車出場，但車其實還在場內</td></tr>
+      <tr><td>還沒回場</td><td>系統已讓車停入，但車其實還沒回來</td></tr>
+      <tr><td>停在別處</td><td>車停的位置和系統建議不同</td></tr>
+    </table>
+    <p>不想自動處理時，可以在「動態」分頁關閉，改成手動操作。</p>
+    <div class="warn">按「−30 分」「+30 分」「照時刻表推進」或直接改時間，時鐘會變成手動時間，自動處理也會暫停。按時鐘旁的按鈕改回實際時間，系統會補上中間該處理的事件。</div>
+
+    <h2 id="conflicts">7. 衝突與應已出車</h2>
+    <ul>
+      <li><b>會被擋</b>：輪到這台車出車時，前面還有車。分頁會列出被誰擋、要先移哪幾台。</li>
+      <li><b>要斜出</b>：出得去，但要來回倒車。</li>
+      <li><b>應已出車</b>：出車時間到了，車還在場內。車已經開走就按「已出場」。</li>
+      <li>有會被擋或應已出車的車時，「衝突」分頁上會出現<b>紅點和數字</b>。</li>
+    </ul>
+
+    <h2 id="schedule">8. 時刻表</h2>
+    <h3>匯入</h3>
+    <p>在「時刻表」分頁，按「匯入 CSV 檔」，或從 Excel 複製貼上。可以選「取代時刻表」或「加到時刻表後面」。</p>
+    <pre>車號,出車時間,回場時間,路線,備註
+301,06:10,09:40,路線 1,
+301,10:30,,路線 1,連班不回站
+302,22:30,00:40,路線 2,半夜回場</pre>
+    <ul>
+      <li>第一行標題可有可無；有標題時依標題對欄位，順序可以不同。</li>
+      <li><b>換日時間是凌晨 4 點</b>：00:00～03:59 算前一天的半夜（翌），例如 00:30 出車就是翌 00:30。</li>
+      <li><b>半夜回場</b>：回場時間早於出車時間，就當成隔天回場。</li>
+      <li><b>連班不回站</b>：第一筆回場留空，下一筆照常填；或下一筆只填回場時間，會自動接到前一筆。</li>
+      <li><b>不回站</b>：回場空白、後面也沒有班次（例如出場維修），會在時刻表上提醒。</li>
+      <li><b>重複資料</b>：同一台車、同一個出車時間只留最後一筆。</li>
+      <li><b>時間重疊</b>：同一台車前一班還沒回來就要出下一班，會標紅提醒。</li>
+    </ul>
+    <h3>修改</h3>
+    <ul>
+      <li>點時刻表的一列可以修改或刪除；勾「停開」表示這班取消。</li>
+      <li>按「新增班次」加一班。</li>
+      <li>路線名稱和顏色也在這個分頁修改。</li>
+    </ul>
+    <h3>依班表產生停車配置</h3>
+    <p>匯入後系統會詢問，也可以按「依班表產生停車配置」：清空場內，把班表上的車全部排進車位，也就是收班後全部回場、第一班出車前的狀態。排不進去的車會列出，可以按「復原」。</p>
+
+    <h2 id="vehicle">9. 送廠、維修、停駛</h2>
+    <ol>
+      <li>到「時刻表」分頁的「車輛狀態」，選車號和狀態：停駛、場內維修、送廠。</li>
+      <li>這台車後面的班次可以選「這些班次停開」，或「轉給別台…」。轉班前會預覽，時間和那台車重疊時會提醒。</li>
+      <li>按「套用」。送廠的車會自動出場；圖上的車會標出狀態。</li>
+      <li>車輛恢復時按「恢復正常」，或「恢復並收回 N 班」把轉出去的班次拿回來。</li>
+    </ol>
+
+    <h2 id="days">10. 平日、週六、週日、假日</h2>
+    <ol>
+      <li>匯入平日版時刻表，到「存檔」分頁存檔，在「用於」選「平日」。週六、週日、假日版也一樣。</li>
+      <li>在「存檔」分頁填入國定假日（每行一個日期，例如 2027-01-01），按「儲存假日」。</li>
+      <li>過了凌晨 4 點，系統自動換成當天該用的時刻表，停車位置不變。</li>
+    </ol>
+    <p>沒有週六版、週日版時用平日版；沒有假日版時用週日版。要手動換，在存檔按「只載入時刻表」。</p>
+
+    <h2 id="wash">11. 洗車區與休班車</h2>
+    <ul>
+      <li>「洗車區」分頁：按「開始洗車」時洗車區不能停車；洗完按「洗車結束，開放停車」。</li>
+      <li>可以預約洗車時段；預約開始後才出車的車，系統會盡量不建議停進洗車區。</li>
+      <li>按「依時刻表計算」，會列出<b>可以洗車的時段</b>：在外面的車至少和洗車區車位一樣多，洗車區可以清空的時間。晚上全部回場時，洗車區一定要停車。</li>
+      <li><b>休班車</b>（今天沒有班次，或今天跑完、明天沒有班次）會優先停進洗車區，不擋其他車出入。洗車區有休班車時，當天就不安排洗車；有預約洗車時則不排休班車進去。</li>
+    </ul>
+    <p>系統判斷「明天沒有班次」，看的是「存檔」裡標示明天要用的那份時刻表，所以各版時刻表要先存好並指定「用於」哪一天。</p>
+
+    <h2 id="sim">12. 模擬出車與整場重排</h2>
+    <h3>模擬出車</h3>
+    <p>在「模擬出車」分頁按「從 現在 模擬到 收班」，系統照時刻表跑完今天，列出：會被擋幾次、沒有空位幾次、洗車時段。模擬後地圖上方有時間軸，可以播放動畫、逐格查看。按「返回現況」回到現在。</p>
+    <p>模擬結束時，可以按「套用收班後的重排結果」，直接得到明天早上的建議停法。</p>
+    <h3>整場重排</h3>
+    <p>按標頭的「整場重排」，系統依下一班出車時間重排場內所有車，並<b>盡量少移車</b>。重排後可以分享到 LINE，讓現場照著移。不滿意就按「復原」。</p>
+
+    <h2 id="saves">13. 存檔、分享、場站設定</h2>
+    <ul>
+      <li><b>存檔</b>：把目前的停車位置和時刻表存成一份，例如「平日版」「假日版」。可以「全部載入」，或「只載入時刻表」（停車位置不變）。</li>
+      <li><b>匯出／匯入</b>：「匯出目前規劃」存成檔案備份，換電腦時用「匯入規劃檔」。時刻表也可以「匯出 CSV」。</li>
+      <li><b>分享到 LINE</b>：產生停車配置圖和文字摘要，下載或複製後貼到 LINE 群組。</li>
+      <li><b>場站設定</b>：場站的車位和擋車關係。其他場站導入時由工程人員設定，一般使用不需要改。</li>
+    </ul>
+
+    <h2 id="faq">14. 常見問題</h2>
+    <h3>為什麼建議這個車位？</h3>
+    <p>建議旁邊會寫理由。原則是：不會被擋最重要，其次是不要斜出、不要占用洗車區，最後是早出的車停外面、晚出的停裡面。</p>
+    <h3>一打開全部顯示逾時、應已出車？</h3>
+    <p>範例資料的時間停在清晨 04:30。若時鐘是實際時間，系統會照時刻表自動推進到現在。仍有逾時的車，表示時刻表和現場不同，到「動態」分頁修正，或在「衝突」分頁按「已出場」。</p>
+    <h3>資料會不見嗎？</h3>
+    <p>資料存在瀏覽器裡，清除瀏覽器資料（Cookie 與網站資料）就會消失。請定期用「匯出目前規劃」備份。</p>
+    <h3>操作錯了怎麼辦？</h3>
+    <p>按標頭的「復原」。</p>
+    <h3>手機可以用嗎？</h3>
+    <p>可以開啟查看，但畫面是為電腦設計的。手機版會在第二階段提供。</p>
+    <h3>為什麼車上標「休班」？</h3>
+    <p>這台車今天沒有班次，或今天跑完、明天的時刻表沒有它。車號打錯也會被當成休班，請檢查時刻表。</p>
+
+    <!-- phase2 -->
+    <h2 id="phase2">15. 第二階段：多人協作 <span class="badge wip">實作中</span></h2>
+    <p>第二階段會把單機網頁改成雲端系統：調度員和場站人員用電腦或手機同時操作，畫面即時同步。目前的單機用法會保留。</p>
+    <table>
+      <tr><th>功能</th><th>內容</th><th>狀態</th></tr>
+      <tr><td>多人即時同步</td><td>多人同時開啟，一人修改，其他人的畫面馬上更新；自動記錄誰在什麼時候做了什麼</td><td><span class="badge wip">實作中</span></td></tr>
+      <tr><td>帳號與權限</td><td>登入；管理者、調度員、場站人員三種角色，場站人員只能回報停車位置和洗車狀態</td><td><span class="badge wip">實作中</span></td></tr>
+      <tr><td>手機版</td><td>場站人員用手機回報停車位置、查看移車指示</td><td><span class="badge plan">規劃中</span></td></tr>
+      <tr><td>移車步驟清單</td><td>整場重排後，產生逐步的移車順序</td><td><span class="badge plan">規劃中</span></td></tr>
+      <tr><td>LINE 自動推播</td><td>定時推播停車配置，有衝突時通知</td><td><span class="badge plan">規劃中</span></td></tr>
+      <tr><td>歷史紀錄與報表</td><td>每日移車次數、發車延誤、洗車區超時</td><td><span class="badge plan">規劃中</span></td></tr>
+    </table>
+    <!-- /phase2 -->
+  </div>
+
+  <footer class="site-footer">© 2026 maxi119 版權所有，保留一切權利。未經授權不得複製、修改或散布。　<a href="https://portaly.cc/maxi119" target="_blank" rel="noopener">贊助作者</a></footer>
+</body>
+</html>

@@ -171,3 +171,6 @@ table.sched tr.editing td { background: #e0f2fe; }
 table.sched tr.bad td { background: #fef2f2; color: #b91c1c; }
 /* 分頁上的紅點（衝突數） */
 .tab-dot { display: inline-block; min-width: 16px; height: 16px; line-height: 16px; padding: 0 4px; margin-left: 4px; border-radius: 999px; background: #dc2626; color: #fff; font-size: 10.5px; font-weight: 700; text-align: center; vertical-align: 1px; box-sizing: border-box; }
+
+.help-link { padding: 5px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: inherit; text-decoration: none; }
+.help-link:hover { background: #f1f5f9; }
