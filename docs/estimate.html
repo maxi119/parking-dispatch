@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2026 maxi119. All rights reserved. 版權所有，未經授權不得複製、修改或散布。 -->
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>場站停車調度系統 估價單</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm 18mm; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #f1f5f9; color: #0f172a;
+    font-family: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+    font-size: 13.5px; line-height: 1.65;
+  }
+  .toolbar {
+    position: sticky; top: 0; z-index: 2; background: #0f766e; color: #fff;
+    padding: 8px 16px; display: flex; gap: 12px; align-items: center; justify-content: center; font-size: 13px;
+  }
+  .toolbar button { font: inherit; padding: 4px 14px; border-radius: 6px; border: 0; background: #fff; color: #0f766e; font-weight: 700; cursor: pointer; }
+  .page { width: 210mm; max-width: 100%; margin: 16px auto; background: #fff; padding: 16mm 14mm; box-shadow: 0 1px 6px rgba(15, 23, 42, .12); }
+  header.doc { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #0f766e; padding-bottom: 10px; margin-bottom: 14px; }
+  header.doc h1 { margin: 0; font-size: 24px; letter-spacing: 1px; }
+  header.doc .sub { color: #475569; font-size: 13px; }
+  .meta { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 2px 12px; font-size: 13px; margin-bottom: 8px; }
+  .meta dt { color: #64748b; }
+  .meta dd { margin: 0; }
+  .ph { background: #fef9c3; padding: 0 4px; border-radius: 3px; }
+  h2 { font-size: 16px; margin: 22px 0 6px; padding-left: 8px; border-left: 4px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 14px; margin: 14px 0 4px; break-after: avoid; }
+  p { margin: 4px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 12.5px; break-inside: auto; }
+  tr { break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 4px 7px; vertical-align: top; text-align: left; }
+  th { background: #f1f5f9; font-weight: 700; }
+  td.n, th.n { text-align: right; white-space: nowrap; }
+  td.c, th.c { text-align: center; width: 28px; }
+  tr.total td { background: #ecfdf5; font-weight: 700; }
+  .price { display: flex; justify-content: space-between; align-items: baseline; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 6px; padding: 6px 12px; margin: 6px 0; break-inside: avoid; }
+  .price b { font-size: 18px; color: #0f766e; }
+  .note { color: #475569; font-size: 12px; }
+  .box { border: 1px dashed #94a3b8; border-radius: 6px; padding: 6px 10px; margin: 6px 0; font-size: 12.5px; break-inside: avoid; }
+  ul { margin: 4px 0; padding-left: 20px; }
+  .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 26px; break-inside: avoid; }
+  .sign div { border-top: 1px solid #0f172a; padding-top: 4px; font-size: 12.5px; color: #475569; height: 70px; }
+  footer.doc { margin-top: 22px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #94a3b8; font-size: 11px; text-align: center; }
+  @media print {
+    body { background: #fff; }
+    .toolbar { display: none; }
+    .page { margin: 0; padding: 0; width: auto; box-shadow: none; }
+    .ph { background: none; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <span>列印時選「另存為 PDF」、紙張 A4；黃底文字是待填欄位</span>
+  <button onclick="window.print()">列印／另存 PDF</button>
+</div>
+
+<main class="page">
+  <header class="doc">
+    <div>
+      <h1>估價單</h1>
+      <div class="sub">場站停車調度系統</div>
+    </div>
+    <div class="sub">版本 v0.1　2026-12-19</div>
+  </header>
+
+  <dl class="meta">
+    <dt>客戶</dt><dd><span class="ph">（客戶名稱）</span></dd>
+    <dt>提供</dt><dd>maxi119</dd>
+    <dt>幣別</dt><dd>新台幣，未稅（另加 5% 營業稅）</dd>
+    <dt>有效期限</dt><dd>開立日起 30 天</dd>
+  </dl>
+
+  <h2>1. 估價方式</h2>
+  <p>以「人日」（一位工程師一天 8 小時）計算工作量，人日單價 <b>NT$ 6,000 ～ 8,000</b>，視需求確定程度與時程調整。總價以區間呈現，簽約前依確認後的需求定價。</p>
+
+  <h2>2. 第一階段：單一場站上線（網頁版）</h2>
+  <p>以已完成的網頁雛形為基礎（入庫建議、衝突檢查、模擬出車、LINE 分享等功能已可操作），補齊正式上線所需的工作。</p>
+  <p><b>交付成果：</b>調度員在電腦上用瀏覽器操作的調度工具，適用總站一個場站，資料存在該電腦。</p>
+  <table>
+    <tr><th class="c">#</th><th>工作項目</th><th>說明</th><th class="n">人日</th></tr>
+    <tr><td class="c">1</td><td>需求確認與現場勘查</td><td>確認車位、阻擋關係、斜出條件；取得實際時刻表</td><td class="n">3</td></tr>
+    <tr><td class="c">2</td><td>調度規則校正</td><td>用真實時刻表驗證建議結果，依調度員經驗調整評分</td><td class="n">5</td></tr>
+    <tr><td class="c">3</td><td>時刻表匯入對接</td><td>配合貴公司現有 Excel 格式，一鍵匯入</td><td class="n">2</td></tr>
+    <tr><td class="c">4</td><td>場站圖依實際比例重繪</td><td>依現場量測調整配置圖與路線色帶</td><td class="n">3</td></tr>
+    <tr><td class="c">5</td><td>介面調整（兩輪）</td><td>依調度員試用回饋修改操作流程</td><td class="n">4</td></tr>
+    <tr><td class="c">6</td><td>分享與列印優化</td><td>LINE 分享圖、文字格式、列印版面</td><td class="n">1</td></tr>
+    <tr><td class="c">7</td><td>測試與試營運陪跑</td><td>兩週試營運，問題即時修正</td><td class="n">5</td></tr>
+    <tr><td class="c">8</td><td>教育訓練與操作手冊</td><td>一場教育訓練（2 小時）、圖文操作手冊</td><td class="n">2</td></tr>
+    <tr><td class="c">9</td><td>專案管理</td><td>進度追蹤、會議、驗收</td><td class="n">3</td></tr>
+    <tr class="total"><td></td><td colspan="2">合計</td><td class="n">28</td></tr>
+  </table>
+  <div class="price"><span>第一階段費用（未稅）　時程：簽約後約 6 ～ 8 週（含兩週試營運）</span><b>NT$ 168,000 ～ 224,000</b></div>
+
+  <h2>3. 第二階段：多人協作與手機回報</h2>
+  <p>在第一階段基礎上改為雲端系統，讓調度員、場站人員同時使用。</p>
+  <p><b>交付成果：</b>雲端版調度系統，含帳號登入、手機回報、多人即時同步、LINE 自動推播、統計報表。</p>
+  <table>
+    <tr><th class="c">#</th><th>工作項目</th><th>說明</th><th class="n">人日</th></tr>
+    <tr><td class="c">1</td><td>雲端架構與資料庫</td><td>後端服務、資料庫、資料由單機移轉到雲端</td><td class="n">10</td></tr>
+    <tr><td class="c">2</td><td>帳號與權限</td><td>登入；調度員、場站人員、管理者三種權限</td><td class="n">4</td></tr>
+    <tr><td class="c">3</td><td>多人即時同步</td><td>多台電腦、手機同時操作，畫面即時更新</td><td class="n">6</td></tr>
+    <tr><td class="c">4</td><td>手機版（場站人員）</td><td>回報停車位置、查看移車指示；可加到手機主畫面</td><td class="n">8</td></tr>
+    <tr><td class="c">5</td><td>移車步驟清單</td><td>晚間整場重排後，產生逐步移車順序</td><td class="n">3</td></tr>
+    <tr><td class="c">6</td><td>LINE 自動推播</td><td>透過 LINE 官方帳號，定時或有衝突時推播到群組</td><td class="n">4</td></tr>
+    <tr><td class="c">7</td><td>歷史紀錄與報表</td><td>每日移車次數、發車延誤、洗車區超時等統計</td><td class="n">5</td></tr>
+    <tr><td class="c">8</td><td>資安與部署</td><td>HTTPS、每日備份、操作紀錄</td><td class="n">3</td></tr>
+    <tr><td class="c">9</td><td>測試與試營運陪跑</td><td>兩週試營運</td><td class="n">6</td></tr>
+    <tr><td class="c">10</td><td>專案管理</td><td>進度追蹤、會議、驗收</td><td class="n">5</td></tr>
+    <tr class="total"><td></td><td colspan="2">合計</td><td class="n">54</td></tr>
+  </table>
+  <div class="price"><span>第二階段費用（未稅）　時程：第一階段驗收後約 10 ～ 12 週</span><b>NT$ 324,000 ～ 432,000</b></div>
+
+  <h2>4. 費用總覽</h2>
+  <table>
+    <tr><th>項目</th><th class="n">費用（未稅）</th></tr>
+    <tr><td>第一階段：單一場站上線</td><td class="n">NT$ 168,000 ～ 224,000</td></tr>
+    <tr><td>第二階段：多人協作與手機回報</td><td class="n">NT$ 324,000 ～ 432,000</td></tr>
+    <tr class="total"><td>開發合計</td><td class="n">NT$ 492,000 ～ 656,000</td></tr>
+  </table>
+
+  <h2>5. 營運成本（由貴公司支付或代為採購）</h2>
+  <h3>5.1 只有第一階段</h3>
+  <p>系統在瀏覽器執行，不需要伺服器，幾乎沒有營運成本。</p>
+  <table>
+    <tr><th>項目</th><th class="n">費用</th><th>說明</th></tr>
+    <tr><td>主機</td><td class="n">NT$ 0</td><td>在調度電腦上執行</td></tr>
+    <tr><td>網域（選用）</td><td class="n">NT$ 400 ～ 1,200／年</td><td>若要用網址開啟</td></tr>
+    <tr class="total"><td>合計</td><td class="n">約 NT$ 0 ～ 1,200／年</td><td></td></tr>
+  </table>
+  <h3>5.2 第二階段上線後</h3>
+  <table>
+    <tr><th>項目</th><th class="n">每月</th><th class="n">每年</th><th>說明</th></tr>
+    <tr><td>雲端主機（Linux）</td><td class="n">NT$ 600 ～ 1,500</td><td class="n">NT$ 7,200 ～ 18,000</td><td>小型主機即可負荷單一場站</td></tr>
+    <tr><td>資料庫與備份</td><td class="n">NT$ 100 ～ 1,500</td><td class="n">NT$ 1,200 ～ 18,000</td><td>視是否使用代管資料庫</td></tr>
+    <tr><td>網域與憑證</td><td class="n">—</td><td class="n">NT$ 400 ～ 1,200</td><td>憑證可用免費方案</td></tr>
+    <tr><td>LINE 官方帳號</td><td class="n">NT$ 0 ～ 1,200 起</td><td class="n">NT$ 0 ～ 14,400 起</td><td>依每月推播則數選方案，以 LINE 官方公告為準</td></tr>
+    <tr class="total"><td>合計</td><td class="n">約 NT$ 700 ～ 4,200</td><td class="n">約 NT$ 8,800 ～ 51,600</td><td></td></tr>
+  </table>
+  <p class="note">LINE 推播則數估算：每天 4 次 × 30 天 × 群組人數。實際計費方式（群組是否依成員人數計算）簽約前依 LINE 最新規定確認。</p>
+
+  <h2>6. 維護成本（每年）</h2>
+  <p>業界慣例為開發費用的 15% ～ 20%／年。第二階段上線後含雲端主機的監控、備份檢查、安全性更新。</p>
+  <table>
+    <tr><th>方案</th><th>內容</th><th class="n">只有第一階段</th><th class="n">第二階段上線後</th></tr>
+    <tr><td>基本維護</td><td>錯誤修正、瀏覽器相容性更新、上班時間 LINE／電話支援</td><td class="n">NT$ 25,000 ～ 35,000</td><td class="n">NT$ 75,000 ～ 100,000</td></tr>
+    <tr><td>進階維護</td><td>基本維護＋每月 4 小時小幅修改、優先處理（1 個工作天內回應）</td><td class="n">NT$ 35,000 ～ 45,000</td><td class="n">NT$ 100,000 ～ 130,000</td></tr>
+  </table>
+
+  <h2>7. 其他費用（依需要另計）</h2>
+  <table>
+    <tr><th>項目</th><th class="n">費用（未稅）</th><th>說明</th></tr>
+    <tr><td>新增場站設定</td><td class="n">NT$ 8,000 ～ 16,000／站</td><td>現場勘查、配置圖、阻擋規則設定</td></tr>
+    <tr><td>額外教育訓練</td><td class="n">NT$ 6,000／場</td><td>每場 2 小時</td></tr>
+    <tr><td>客製修改</td><td class="n">NT$ 1,000 ～ 1,500／小時</td><td>合約範圍外的新功能或修改</td></tr>
+    <tr><td>差旅</td><td class="n">實報實銷</td><td>外縣市場站</td></tr>
+    <tr><td>平板或手機（選用）</td><td class="n">NT$ 5,000 ～ 10,000／台</td><td>第二階段場站人員使用，貴公司自行採購</td></tr>
+  </table>
+  <div class="box"><b>第三階段（另案估價）</b>：整體最佳化求解、多場站集中管理、介接排班系統與車牌辨識。建議第二階段上線、累積資料後再評估，粗估 NT$ 300,000 ～ 800,000，視範圍而定。</div>
+
+  <h2>8. 付款條件</h2>
+  <table>
+    <tr><th>時間點</th><th class="n">比例</th></tr>
+    <tr><td>簽約</td><td class="n">30%</td></tr>
+    <tr><td>試營運開始</td><td class="n">40%</td></tr>
+    <tr><td>驗收完成</td><td class="n">30%</td></tr>
+  </table>
+  <p class="note">每個階段分別簽約、分別付款。</p>
+
+  <h2>9. 估價前提與不含項目</h2>
+  <p><b>前提</b></p>
+  <ul>
+    <li>貴公司提供實際時刻表、場站資料，並指派一位調度窗口配合試用與回饋。</li>
+    <li>需求以本估價單所列為準，超出範圍的部分依第 7 節另計。</li>
+    <li>試營運期間每週一次進度會議（可線上）。</li>
+  </ul>
+  <p><b>不含</b></p>
+  <ul>
+    <li>硬體設備（電腦、平板、手機）</li>
+    <li>第三方服務費用（雲端主機、LINE 官方帳號等，見第 5 節）</li>
+    <li>與其他系統（排班、會計、GPS）的介接</li>
+    <li>營業稅</li>
+  </ul>
+
+  <div class="sign">
+    <div>客戶簽章／日期</div>
+    <div>提供方簽章／日期</div>
+  </div>
+
+  <footer class="doc">© 2026 maxi119 版權所有，保留一切權利。本估價單內容僅供 <span class="ph">（客戶名稱）</span> 評估使用，未經同意請勿轉載。</footer>
+</main>
+</body>
+</html>
