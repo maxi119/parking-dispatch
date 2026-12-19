@@ -4,6 +4,8 @@
 
 線上試用：<https://maxi119.github.io/parking-dispatch/>（資料只存在自己的瀏覽器）
 
+使用說明：[help.html](https://maxi119.github.io/parking-dispatch/help.html)（畫面右上角「使用說明」）
+
 ## 使用方式
 
 直接用瀏覽器（Chrome、Edge）開啟 `index.html`，不需要安裝。資料存在這台電腦的瀏覽器裡。
