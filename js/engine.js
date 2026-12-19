@@ -370,6 +370,33 @@
     return { occ: r.occ, unplaced: r.unplaced, plates, t, cost: r.cost, ev: PD.evaluate(depot, r.occ, dm) };
   };
 
+  /* 一次移動（或對調、停入、出場）前後的差別：哪些車變成會被擋、不再被擋、要斜出、可以直出，
+     以及停進洗車區但預約洗車開始前不會開走的車。只列有變化的車。 */
+  PD.moveImpact = function (depot, before, after, depMap, opts) {
+    opts = opts || {};
+    const a = PD.evaluate(depot, before, depMap), b = PD.evaluate(depot, after, depMap);
+    const items = [];
+    for (const p of Object.keys(b.byPlate)) {
+      const rb = b.byPlate[p], ra = a.byPlate[p];
+      if (!isFinite(rb.dep)) continue; // 停駛、維修等不出車的車
+      const base = { plate: p, slot: rb.slot, dep: rb.dep };
+      if (!rb.ok && (!ra || ra.ok)) items.push(Object.assign(base, { kind: "blocked", blockers: rb.blockers }));
+      else if (rb.ok && ra && !ra.ok) items.push(Object.assign(base, { kind: "unblocked" }));
+      else if (rb.ok && rb.cost > 1 && (!ra || (ra.ok && ra.cost <= 1))) items.push(Object.assign(base, { kind: "slow", via: rb.via }));
+      else if (rb.ok && rb.cost <= 1 && ra && ra.ok && ra.cost > 1) items.push(Object.assign(base, { kind: "fast" }));
+    }
+    const wr = opts.washRes;
+    if (wr && opts.now != null && opts.now < wr.to) {
+      for (const id of depot.washSlots) {
+        const p = after[id];
+        if (p && before[id] !== p && depMap[p] > wr.from) items.push({ plate: p, slot: id, dep: depMap[p], kind: "wash", from: wr.from });
+      }
+    }
+    const order = { blocked: 0, wash: 1, slow: 2, unblocked: 3, fast: 4 };
+    items.sort((x, y) => order[x.kind] - order[y.kind] || x.dep - y.dep);
+    return { items, before: { conflicts: a.conflicts, slow: a.slow }, after: { conflicts: b.conflicts, slow: b.slow } };
+  };
+
   /* ---------- 模擬：依時刻表快轉 ---------- */
   PD.simulate = function (depot, st, t0, tEnd) {
     tEnd = tEnd != null ? tEnd : PD.dayEnd(st.schedule);

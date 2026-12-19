@@ -72,7 +72,7 @@
     undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing, schedule: S.schedule, vehicles: S.vehicles }));
     if (undoStack.length > 30) undoStack.shift();
   }
-  function invalidate() { stopPlay(); sim = null; replay = null; }
+  function invalidate() { stopPlay(); sim = null; replay = null; ui.impact = null; }
 
   const slotOf = (plate) => Object.keys(S.occ).find((id) => S.occ[id] === plate);
   const inDepot = () => new Set(Object.values(S.occ).filter(Boolean));
@@ -269,6 +269,13 @@
   /* ---------- 選取的車 ---------- */
   function renderSelection(view) {
     const box = $("#selection");
+    renderSelectionBody(box, view);
+    if (ui.impact && !replay && !ui.inv) {
+      box.insertAdjacentHTML("afterbegin", impactHtml());
+      $("#im-close").onclick = () => { ui.impact = null; render(); };
+    }
+  }
+  function renderSelectionBody(box, view) {
     if (!replay && ui.inv) { renderInventory(box); return; }
     if (replay || !ui.selected || !slotOf(ui.selected)) {
       if (!replay && ui.selected && !slotOf(ui.selected)) ui.selected = null;
@@ -301,10 +308,14 @@
     $("#sel-move").onclick = () => { ui.moveMode = !ui.moveMode; render(); };
     $("#sel-out").onclick = () => {
       pushUndo();
+      const before = Object.assign({}, S.occ);
       delete S.occ[r.slot];
       toast(`${ui.selected} 已出場`);
+      const title = `${ui.selected} 出場（${r.slot}）`;
       ui.selected = null; ui.moveMode = false;
-      invalidate(); render();
+      invalidate();
+      recordImpact(title, before);
+      render();
     };
     $("#sel-veh").onclick = () => { ui.tab = "schedule"; ui.vehPlate = ui.selected; ui.vehStatus = vehStatus(ui.selected) || "repair"; ui.vehOpen = true; render(); };
     $("#sel-close").onclick = () => { ui.selected = null; ui.moveMode = false; render(); };
@@ -327,6 +338,31 @@
     render();
   }
 
+  /* 這次變動的影響：存起來顯示在地圖下方，直到下一次變動或關閉 */
+  function recordImpact(title, before) {
+    const plates = [...new Set([...Object.values(before), ...Object.values(S.occ)].filter(Boolean))];
+    const dm = PD.depMapAt(S.schedule, plates, S.now);
+    ui.impact = Object.assign({ title }, PD.moveImpact(depot, before, S.occ, dm, { washRes: S.washRes, now: S.now }));
+  }
+  function impactHtml() {
+    const im = ui.impact;
+    const text = (x) => {
+      const who = `<b>${esc(x.plate)}</b>（${x.slot}，${PD.m2t(x.dep)} 出車）`;
+      if (x.kind === "blocked") return [COLOR.badS, `${who} 會被 ${x.blockers.map((b) => `${esc(b.plate)}（${b.slot}）`).join("、")} 擋住`];
+      if (x.kind === "wash") return [COLOR.badS, `${who} 停在洗車區，預約洗車 ${PD.m2t(x.from)} 前要移走`];
+      if (x.kind === "slow") return [COLOR.slowS, `${who} 出車要${x.via || "斜出"}`];
+      if (x.kind === "unblocked") return [COLOR.okS, `${who} 不會再被擋`];
+      return [COLOR.okS, `${who} 可以直出了`];
+    };
+    const list = im.items.length
+      ? im.items.slice(0, 8).map((x) => { const [c, t] = text(x); return `<li style="color:${c}">${t}</li>`; }).join("") + (im.items.length > 8 ? `<li class="muted">還有 ${im.items.length - 8} 台</li>` : "")
+      : `<li style="color:${COLOR.okS}">OK，沒有影響其他車出車</li>`;
+    const d = im.after.conflicts - im.before.conflicts;
+    const sum = d ? `<span style="color:${d > 0 ? COLOR.badS : COLOR.okS}">會被擋 ${im.before.conflicts} → ${im.after.conflicts} 台</span>` : "";
+    return `<div class="card impact"><b>${esc(im.title)}</b> ${sum}
+      <button id="im-close" class="link" title="關閉">✕</button><ul>${list}</ul></div>`;
+  }
+
   /* 移動或對調：目標空位就移過去，有車就兩台對調 */
   function moveOrSwap(plate, target) {
     const from = slotOf(plate);
@@ -335,11 +371,15 @@
     const washBlocked = (id) => S.washing && depot.slots[id].zoneType === "wash";
     if (washBlocked(target) || (other && washBlocked(from))) { toast("洗車中，洗車區不能停車"); return false; }
     pushUndo();
+    const before = Object.assign({}, S.occ);
     S.occ[target] = plate;
     if (other) S.occ[from] = other; else delete S.occ[from];
     ui.selected = plate; ui.moveMode = false;
-    invalidate(); render();
-    toast((other ? `${plate} 和 ${other} 對調（${from} ⇄ ${target}）` : `${plate} 從 ${from} 移到 ${target}`) + "。不對可按「復原」");
+    invalidate();
+    const title = other ? `${plate} 和 ${other} 對調（${from} ⇄ ${target}）` : `${plate} 從 ${from} 移到 ${target}`;
+    recordImpact(title, before);
+    render();
+    toast(title + "。不對可按「復原」");
     return true;
   }
 
@@ -411,6 +451,7 @@
 
   function park(plate, slot) {
     pushUndo();
+    const before = Object.assign({}, S.occ);
     const t = ui.arrTime != null ? ui.arrTime : S.now;
     const old = slotOf(plate);
     if (old) delete S.occ[old];
@@ -418,7 +459,9 @@
     if (t > S.now) S.now = t;
     toast(`${plate} 停入 ${slot}${vehStatus(plate) === "shop" ? "。送廠回來了嗎？到「時刻表 → 車輛狀態」按「恢復正常」" : ""}`);
     ui.suggestion = null; ui.arrPlate = ""; ui.arrTime = null; ui.selected = plate;
-    invalidate(); render();
+    invalidate();
+    recordImpact(`${plate} 停入 ${slot}`, before);
+    render();
   }
 
   /* ---------- 分頁 ---------- */
@@ -1473,7 +1516,7 @@
       const u = undoStack.pop();
       if (!u) return;
       Object.assign(S, JSON.parse(u));
-      ui.editRow = null;
+      ui.editRow = null; ui.impact = null;
       invalidate(); render(); toast("已復原");
     };
     $("#btn-share").onclick = openShare;
@@ -1522,6 +1565,7 @@
       if (e.key === "Escape") {
         if (!$("#modal").hidden) $("#modal").hidden = true;
         else if (ui.inv) { ui.inv = null; render(); }
+        else if (ui.impact) { ui.impact = null; render(); }
         else { stopPlay(); ui.selected = null; ui.moveMode = false; ui.suggestion = null; replay = null; render(); }
       }
     });
