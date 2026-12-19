@@ -180,3 +180,5 @@ table.sched tr.bad td { background: #fef2f2; color: #b91c1c; }
 .plan-note { margin: 6px 0; padding: 6px 10px; background: #f0fdfa; border-left: 4px solid #0f766e; border-radius: 0 6px 6px 0; }
 table.plan td.ok { color: #15803d; }
 table.plan td.warn, .warn-text { color: #b45309; }
+.chips button.late { border-color: #fcd34d; background: #fffbeb; color: #92400e; }
+.late-label { color: #b45309; }
