@@ -316,4 +316,28 @@ test("平日、週六、週日、假日：依日期選時刻表，缺的往下�
   assert.strictEqual(PD.pickSave({ 其他: { schedule: sc } }, "weekday"), null);
 });
 
+test("下午出車率高：洗車區可以清空，預約洗車不影響出車", () => {
+  for (const seed of [7, 11, 99]) {
+    const schedule = PD.demoSchedule(seed);
+    const plates = PD.platesOf(schedule);
+    const occ = PD.rearrange(depot, plates, PD.depMapAt(schedule, plates, T("04:30")), {}).occ;
+    const st = { occ, schedule, washing: false, washRes: null };
+    const normal = depot.order.filter((id) => depot.slots[id].zoneType !== "wash");
+    for (let t = T("12:00"); t <= T("17:00"); t += 30) {
+      const o = PD.simulate(depot, st, T("04:30"), t).finalOcc;
+      const inside = Object.keys(o).length;
+      assert.ok(36 - inside >= depot.washSlots.length, `seed ${seed} ${PD.m2t(t)} 外出 ${36 - inside} 台`);
+      const inWash = depot.washSlots.filter((id) => o[id]).length;
+      assert.ok(inWash <= normal.filter((id) => !o[id]).length, `seed ${seed} ${PD.m2t(t)} 洗車區清不空`);
+    }
+    // 預約 13:00–15:00：開始時洗車區清得空、預約中不會有車停進去、不增加衝突
+    const base = PD.simulate(depot, st, T("04:30"));
+    const s2 = PD.simulate(depot, Object.assign({}, st, { washRes: { from: T("13:00"), to: T("15:00") } }), T("04:30"));
+    assert.strictEqual(s2.log.filter((e) => e.type === "move" && e.lv === "bad").length, 0);
+    assert.strictEqual(s2.log.filter((e) => e.type === "back" && e.t >= T("13:00") && e.t < T("15:00") && depot.slots[e.slot].zoneType === "wash").length, 0);
+    assert.strictEqual(s2.sum.conflicts, base.sum.conflicts);
+    assert.strictEqual(s2.sum.overflow, 0);
+  }
+});
+
 console.log(`\n全部 ${passed} 項通過`);
