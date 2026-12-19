@@ -980,6 +980,7 @@
   }
   /* 依日期換成該用的時刻表（存檔標示的平日、週六、週日、假日版）；沒有標示就不換，回傳存檔名稱 */
   function switchDaySchedule(date) {
+    if (document.body.classList.contains("role-yard")) return null; // 多人模式：由調度員端換，再同步過來
     const name = PD.pickSave(getSaves(), PD.dayTypeOf(date, getHolidays()));
     if (!name) return null;
     const rows = scheduleFromSave(name);
