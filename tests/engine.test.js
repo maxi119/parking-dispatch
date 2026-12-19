@@ -210,4 +210,20 @@ test("停開與轉班：送廠的車班次轉給別台", () => {
   assert.deepStrictEqual(Object.values(lay.occ), ["330"]);
 });
 
+test("跨午夜回場：回場早於出車視為隔天，模擬算到最晚回場", () => {
+  const r = PD.parseCSV("301,22:30,00:40,路線 1\n302,06:10,09:00,路線 2");
+  assert.strictEqual(r.rows[0].back, T("24:40"));
+  assert.strictEqual(PD.m2t(r.rows[0].back), "翌00:40");
+  assert.strictEqual(PD.dayEnd(r.rows), T("24:40"));
+  assert.strictEqual(PD.dayEnd([{ plate: "1", out: 60, back: 120 }]), 1440);
+  assert.strictEqual(PD.dayStart(r.rows), T("05:40"));
+  assert.strictEqual(PD.dayStart(r.rows, ["302"]), T("22:00"));
+  const sim = PD.simulate(depot, { occ: { "C1": "301" }, schedule: r.rows, washing: false, washRes: null }, T("22:00"));
+  assert.strictEqual(sim.tEnd, T("24:40"));
+  assert.strictEqual(sim.sum.arrivals, 1); // 翌 00:40 回場有算進去
+  assert.ok(Object.values(sim.finalOcc).includes("301"));
+  // 半夜之後，下一班是隔天的 22:30
+  assert.strictEqual(PD.nextDep(r.rows, "301", T("24:40")), T("22:30") + 1440);
+});
+
 console.log(`\n全部 ${passed} 項通過`);
