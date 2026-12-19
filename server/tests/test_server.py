@@ -230,6 +230,9 @@ class UnitTest(unittest.TestCase):
         v1 = dict(new, vehicles={"305": {"status": "shop", "since": 300}})
         self.assertEqual(summarize(new, v1), "305 送廠")
         self.assertEqual(summarize(v1, new), "305 恢復正常")
+        p1 = dict(new, plan={"rows": [{"plate": "301", "slot": "B1-01"}, {"plate": "301", "slot": "C1"}]})
+        self.assertEqual(summarize(new, p1), "產生回場車位表（2 次回場）")
+        self.assertEqual(summarize(p1, dict(p1, plan=None)), "清除回場車位表")
 
     def test_store_backup_and_old_db_migration(self):
         with tempfile.TemporaryDirectory() as d:

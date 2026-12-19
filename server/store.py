@@ -132,4 +132,7 @@ def summarize(old, new):
         parts.append("修改路線")
     if old.get("depotCfg") != new.get("depotCfg"):
         parts.append("修改場站設定")
+    if old.get("plan") != new.get("plan"):
+        plan = new.get("plan")
+        parts.append(f"產生回場車位表（{len(plan.get('rows') or [])} 次回場）" if plan else "清除回場車位表")
     return "；".join(parts) or "其他修改"
