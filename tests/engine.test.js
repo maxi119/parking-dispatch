@@ -161,4 +161,19 @@ test("範例資料：晚上 36 台全部排進去", () => {
   assert.strictEqual(Object.keys(sim.finalOcc).length, 36);
 });
 
+test("依班表產生停車配置：全部排入、時間在第一班前", () => {
+  const schedule = PD.demoSchedule(11).map((r) => Object.assign({}, r, { plate: "K" + r.plate }));
+  const r = PD.layoutFromSchedule(depot, schedule, {});
+  const first = Math.min(...schedule.map((x) => x.out));
+  assert.ok(r.t < first && r.t >= first - 35 && r.t % 5 === 0);
+  assert.strictEqual(r.unplaced.length, 0);
+  assert.deepStrictEqual(Object.values(r.occ).sort(), PD.platesOf(schedule));
+  assert.strictEqual(r.ev.conflicts, 0);
+  // 車比車位多：列出排不進去的車
+  const more = schedule.concat([{ plate: "K999", out: T("07:00"), back: T("08:00"), route: "", note: "" }]);
+  const r2 = PD.layoutFromSchedule(depot, more, {});
+  assert.strictEqual(r2.unplaced.length, 1);
+  assert.strictEqual(Object.keys(r2.occ).length, 36);
+});
+
 console.log(`\n全部 ${passed} 項通過`);

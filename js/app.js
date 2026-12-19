@@ -102,7 +102,7 @@
     el.textContent = msg;
     el.hidden = false;
     clearTimeout(toast.t);
-    toast.t = setTimeout(() => (el.hidden = true), 2600);
+    toast.t = setTimeout(() => (el.hidden = true), Math.max(2600, msg.length * 90));
   }
 
   /* ---------- 繪圖 ---------- */
@@ -480,10 +480,13 @@
     const noRoute = count("");
     p.innerHTML = `<h3>出車時刻表</h3>
       <div class="muted">${plates.length} 台車、${S.schedule.length} 班次。格式：車號,出車時間,回場時間,路線,備註；回場空白代表連班不回站。有標題列時依標題對欄位，順序可以不同。</div>
+      ${ui.offerGen ? `<div class="card hl"><b>時刻表已更新。</b>要依新時刻表重新產生停車配置嗎？會清空場內，把時刻表上的 ${plates.length} 台車全部排進車位（收班後全部回場的狀態）。
+        <div class="row"><button id="sc-gen2" class="primary">產生停車配置</button><button id="sc-nogen">先不用</button></div></div>` : ""}
       <div class="row">
         <button id="sc-import">匯入 CSV 檔</button>
         <button id="sc-export">匯出 CSV</button>
         <button id="sc-demo">產生範例資料</button>
+        <button id="sc-gen" title="清空場內，依時刻表把全部車輛排進車位">依班表產生停車配置</button>
       </div>
       <details><summary>從 Excel 貼上</summary>
         <textarea id="sc-paste" rows="6" placeholder="車號	出車時間	回場時間	路線	備註&#10;301	06:10	09:40	路線 1"></textarea>
@@ -508,8 +511,14 @@
     $("#sc-demo").onclick = () => {
       S.schedule = PD.demoSchedule(Math.floor(Math.random() * 1e6));
       ensureRoutes();
-      invalidate(); render(); toast("已產生新的範例時刻表（場內停法未變，可按「整場重排」）");
+      ui.offerGen = true;
+      invalidate(); render(); toast("已產生新的範例時刻表");
     };
+    $("#sc-gen").onclick = generateLayout;
+    if (ui.offerGen) {
+      $("#sc-gen2").onclick = generateLayout;
+      $("#sc-nogen").onclick = () => { ui.offerGen = false; render(); };
+    }
     const apply = (append) => {
       const r = PD.parseCSV($("#sc-paste").value);
       if (!r.rows.length) { toast("沒有讀到資料"); return; }
@@ -559,6 +568,7 @@
   function setSchedule(rows, errors) {
     S.schedule = rows;
     ensureRoutes();
+    ui.offerGen = rows.length > 0;
     invalidate(); render();
     toast(`已匯入 ${rows.length} 班次${errors && errors.length ? `，${errors.length} 行有問題（見主控台）` : ""}`);
     if (errors && errors.length) console.warn(errors.join("\n"));
@@ -701,6 +711,26 @@
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  /* ---------- 依班表產生停車配置（收班後全部回場） ---------- */
+  function generateLayout() {
+    if (!S.schedule.length) { toast("時刻表是空的，請先匯入"); return; }
+    const r = PD.layoutFromSchedule(depot, S.schedule, { washRes: S.washRes });
+    const placed = new Set(Object.values(r.occ).filter(Boolean));
+    const dropped = [...inDepot()].filter((p) => !placed.has(p) && !r.plates.includes(p));
+    pushUndo();
+    S.occ = r.occ; S.now = r.t;
+    const wasWashing = S.washing;
+    S.washing = false;
+    ui.offerGen = false; ui.selected = null; ui.suggestion = null;
+    invalidate(); render();
+    const msg = [`已依時刻表排入 ${placed.size} 台，時間設為 ${PD.m2t(r.t)}（第一班出車前）`];
+    if (r.unplaced.length) msg.push(`車位不夠，${r.unplaced.length} 台排不進去：${r.unplaced.join("、")}`);
+    else msg.push(`被擋 ${r.ev.conflicts} 台、斜出 ${r.ev.slow} 台`);
+    if (dropped.length) msg.push(`時刻表沒有的 ${dropped.length} 台已移出場內`);
+    if (wasWashing) msg.push("洗車狀態已關閉");
+    toast(msg.join("；") + "。不滿意可按「復原」");
   }
 
   /* ---------- 整場重排 ---------- */
