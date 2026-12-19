@@ -9,15 +9,16 @@
   PD.DEFAULT_DEPOT = {
     id: "main",
     name: "總站",
-    version: 2, // 預設配置有改時加 1，舊存檔開啟時會自動更新成新配置
+    version: 3, // 預設配置有改時加 1，舊存檔開啟時會自動更新成新配置
 
     softFullRatio: 0.9, // 區塊占用率達此比例視為「停滿」，造成軟阻擋
-    entrance: { x: 8, y: 228, label: "出入口" },
+    entrance: { x: 8, y: 228, label: "出入口（單一車道）" },
     zones: [
       {
         id: "E", name: "出口待發", type: "staging", kind: "row", depth: 1,
         slots: ["E1", "E2"], blocks: ["B"], // 擋住 B 區進出路徑
-        layout: { x: 40, y: 190, w: 120, h: 34, dir: "down", gap: 8 },
+        queue: true, // 單一車道前後排：E1 靠出口先出，E2 要等 E1 開走
+        layout: { x: 36, y: 211, w: 120, h: 34, dir: "right", gap: 6 },
       },
       {
         id: "A", name: "A 區", type: "normal", kind: "row", depth: 2,
@@ -104,7 +105,7 @@
             id,
             x: L.x + (down ? 0 : off), y: L.y + (down ? off : 0), w: L.w, h: L.h,
             depth: z.depth != null ? z.depth : 2,
-            exitPaths: [{ clear: [], cost: 1, via: "直出" }],
+            exitPaths: [{ clear: z.queue ? z.slots.slice(0, i) : [], cost: 1, via: "直出" }],
           });
         });
       }

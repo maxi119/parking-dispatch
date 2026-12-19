@@ -54,6 +54,13 @@ test("E 區有車會擋住 B 區，不擋 A、C、D", () => {
   assert.strictEqual(PD.exitStatus(depot, { E1: "301" }, "D1").ok, true);
 });
 
+test("出口待發單一車道：E2 要等 E1 先開走；C 區互不阻擋", () => {
+  assert.strictEqual(PD.exitStatus(depot, { E1: "301" }, "E2").ok, false);
+  assert.strictEqual(PD.exitStatus(depot, { E2: "301" }, "E1").ok, true);
+  assert.strictEqual(PD.exitStatus(depot, { C1: "301" }, "C2").ok, true);
+  assert.strictEqual(PD.exitStatus(depot, { C2: "301" }, "C1").ok, true);
+});
+
 test("B 區停滿 → C、D 軟阻擋（慢但不卡）", () => {
   const occ = {};
   depot.zones.B.forEach((id, i) => (occ[id] = "x" + i));

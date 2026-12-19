@@ -126,7 +126,7 @@
     const ent = depot.cfg.entrance;
     if (ent) {
       el("path", { d: `M ${ent.x + 26} ${ent.y - 8} l -18 8 l 18 8`, fill: "none", stroke: COLOR.muted, "stroke-width": 2 }, svg);
-      el("text", { x: ent.x, y: ent.y - 16, "font-size": 12, fill: COLOR.muted, "font-family": font }, svg, ent.label || "出入口");
+      el("text", { x: ent.x, y: ent.y + 34, "font-size": 12, fill: COLOR.muted, "font-family": font }, svg, ent.label || "出入口");
     }
 
     /* 區塊標籤 */
@@ -590,6 +590,7 @@
           <li><code>kind: "row"</code> 一排獨立車位；<code>"lanes"</code> 多條前後堆疊的車道</li>
           <li><code>frontRow.blockedBy</code> 哪個車位擋住哪幾條車道的前排</li>
           <li><code>sideExit</code> 斜出：前排左右相鄰都空時可出，<code>cost</code> 為來回次數</li>
+          <li><code>queue: true</code> 單一車道前後排，前面的車先出</li>
           <li><code>blocks</code> 這區有車時擋住哪些區；<code>softBlockedBy</code> 哪區停滿時會變慢</li>
           <li><code>type</code>：normal 一般、wash 洗車區、staging 出口待發</li>
           <li><code>layout</code> 圖上的位置與大小</li>
