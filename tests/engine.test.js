@@ -370,4 +370,35 @@ test("休班的車（今天沒有班次）排進洗車區，當天沒有洗車�
   assert.strictEqual(depot.slots[r3.list[0].slot].zoneType, "wash");
 });
 
+test("回場時就看明天的時刻表：明天休班的車回場直接停洗車區", () => {
+  const today = [
+    { plate: "301", out: T("06:00"), back: T("09:00") }, { plate: "301", out: T("13:00"), back: T("17:00") },
+    { plate: "302", out: T("06:30"), back: T("16:00") },
+  ];
+  const tomorrow = [{ plate: "302", out: T("07:00"), back: T("10:00") }]; // 301 明天休班
+  assert.strictEqual(PD.nextDep(today, "301", T("10:00"), tomorrow), T("13:00")); // 今天還有班
+  assert.strictEqual(PD.nextDep(today, "301", T("18:00"), tomorrow), Infinity); // 今天跑完、明天休班
+  assert.strictEqual(PD.nextDep(today, "302", T("18:00"), tomorrow), T("07:00") + 1440);
+  assert.strictEqual(PD.nextDep(today, "301", T("18:00")), T("06:00") + 1440); // 沒給明天：假設和今天一樣
+  assert.strictEqual(PD.nextTrip(today, "301", T("18:00"), false, tomorrow), null);
+  const sim = PD.simulate(depot, { occ: { "C1": "301", "C2": "302" }, schedule: today, tomorrow, washing: false, washRes: null }, T("05:00"));
+  const back301 = sim.log.filter((e) => e.type === "back" && e.plate === "301").pop();
+  assert.strictEqual(depot.slots[back301.slot].zoneType, "wash");
+  assert.ok(back301.msg.includes("明天休班"));
+  const back302 = sim.log.find((e) => e.type === "back" && e.plate === "302");
+  assert.notStrictEqual(depot.slots[back302.slot].zoneType, "wash");
+  // 36 台：下午最早收班的車明天休班 → 它回場停進洗車區後，就不算可洗車時段
+  const sc = PD.demoSchedule(7);
+  const plates = PD.platesOf(sc);
+  const lastBack = (p) => Math.max(...sc.filter((r) => r.plate === p && r.back != null).map((r) => r.back));
+  const early = plates.filter((p) => lastBack(p) >= T("13:00")).sort((a, b) => lastBack(a) - lastBack(b))[0];
+  const occ = PD.rearrange(depot, plates, PD.depMapAt(sc, plates, T("04:30")), {}).occ;
+  const base = PD.simulate(depot, { occ, schedule: sc, washing: false, washRes: null }, T("04:30"));
+  const s2 = PD.simulate(depot, { occ, schedule: sc, tomorrow: sc.filter((r) => r.plate !== early), washing: false, washRes: null }, T("04:30"));
+  const parked = s2.log.filter((e) => e.type === "back" && e.plate === early).pop();
+  assert.strictEqual(depot.slots[parked.slot].zoneType, "wash");
+  assert.ok(base.washWindows.some((w) => w.to > parked.t)); // 原本之後還能洗
+  assert.ok(s2.washWindows.every((w) => w.to <= parked.t), `${early} ${PD.m2t(parked.t)} 停洗車區，時段：${s2.washWindows.map((w) => PD.m2t(w.from) + "–" + PD.m2t(w.to))}`);
+});
+
 console.log(`\n全部 ${passed} 項通過`);
