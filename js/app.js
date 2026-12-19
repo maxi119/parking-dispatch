@@ -177,6 +177,7 @@
       if (sugRank[id]) { st = COLOR.sel; sw = ui.hoverSlot === id ? 4 : 2.5; }
       if (hl.has(id)) { st = COLOR.badS; sw = 3.5; }
       if (replaySlot === id) { st = COLOR.sel; sw = 3.5; }
+      if (!opts.plain && ui.inv && ui.inv.slot === id) { st = COLOR.sel; sw = 4; }
       el("rect", { x: s.x, y: s.y, width: s.w, height: s.h, rx: 4, fill, stroke: st, "stroke-width": sw, "stroke-dasharray": dash }, g);
       const rc = plate && view.route ? routeColor(view.route[plate]) : null;
       if (rc) {
@@ -200,6 +201,10 @@
       } else {
         el("text", { x: cx, y: s.y + (narrow ? s.h - 6 : s.h / 2 + 4), "text-anchor": "middle", "font-size": narrow ? 9 : 11, fill: "#94a3b8", "font-family": font }, g,
           narrow ? id.replace(/^B\d-/, "") : id);
+      }
+      if (!opts.plain && ui.inv && ui.inv.done[id]) {
+        el("circle", { cx: s.x + 8, cy: s.y + 8, r: 6.5, fill: COLOR.okS }, g);
+        el("text", { x: s.x + 8, y: s.y + 11.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "#fff", "font-family": font }, g, "✓");
       }
       if (sugRank[id]) {
         el("circle", { cx: s.x + s.w - 2, cy: s.y + 2, r: 9, fill: COLOR.sel }, g);
@@ -258,9 +263,13 @@
   /* ---------- 選取的車 ---------- */
   function renderSelection(view) {
     const box = $("#selection");
+    if (!replay && ui.inv) { renderInventory(box); return; }
     if (replay || !ui.selected || !slotOf(ui.selected)) {
-      box.innerHTML = ui.moveMode ? "" : "";
       if (!replay && ui.selected && !slotOf(ui.selected)) ui.selected = null;
+      box.innerHTML = replay ? "" : `<div class="hint-bar"><span class="muted">點車選取；<b>拖曳</b>車輛到空位＝移動，拖到另一台車＝對調。</span>
+        <button id="inv-on" title="依現場逐格輸入車號，把系統改成和現場一樣">盤點模式</button></div>`;
+      const b = $("#inv-on");
+      if (b) b.onclick = () => startInventory();
       return;
     }
     const r = view.ev.byPlate[ui.selected];
@@ -278,7 +287,7 @@
       <span>下次出車 <b>${PD.m2t(r.dep)}</b>${view.route[ui.selected] ? ` ${routeChip(view.route[ui.selected])}` : ""}</span>
       <span>${status}</span>
       <span class="row" style="margin:0">
-        <button id="sel-move" class="${ui.moveMode ? "primary" : ""}">${ui.moveMode ? "點一個空位…" : "移動"}</button>
+        <button id="sel-move" class="${ui.moveMode ? "primary" : ""}" title="之後點空位＝移過去，點另一台車＝對調">${ui.moveMode ? "點空位或另一台車…" : "移動／對調"}</button>
         <button id="sel-out">出場</button>
         <button id="sel-veh">車輛狀態</button>
         <button id="sel-close">取消選取</button>
@@ -300,19 +309,98 @@
     const plate = S.occ[id];
     const s = depot.slots[id];
     if (!plate && s.zoneType === "wash" && S.washing) { toast("洗車中，洗車區不能停車"); return; }
-    if (!plate && ui.moveMode && ui.selected) {
-      pushUndo();
-      delete S.occ[slotOf(ui.selected)];
-      S.occ[id] = ui.selected;
-      toast(`${ui.selected} 移到 ${id}`);
-      ui.moveMode = false;
-      invalidate(); render();
+    if (ui.inv) { ui.inv.slot = id; render(); return; }
+    // 已選一台車：點空位＝直接移過去；在「移動／對調」模式點另一台車＝對調
+    if (ui.selected && slotOf(ui.selected) && !ui.suggestion && (!plate || ui.moveMode) && plate !== ui.selected) {
+      moveOrSwap(ui.selected, id);
       return;
     }
     if (!plate && ui.suggestion) { park(ui.suggestion.plate, id); return; }
     if (plate) { ui.selected = ui.selected === plate ? null : plate; ui.moveMode = false; }
     else ui.selected = null;
     render();
+  }
+
+  /* 移動或對調：目標空位就移過去，有車就兩台對調 */
+  function moveOrSwap(plate, target) {
+    const from = slotOf(plate);
+    if (!from || from === target) return false;
+    const other = S.occ[target] || null;
+    const washBlocked = (id) => S.washing && depot.slots[id].zoneType === "wash";
+    if (washBlocked(target) || (other && washBlocked(from))) { toast("洗車中，洗車區不能停車"); return false; }
+    pushUndo();
+    S.occ[target] = plate;
+    if (other) S.occ[from] = other; else delete S.occ[from];
+    ui.selected = plate; ui.moveMode = false;
+    invalidate(); render();
+    toast((other ? `${plate} 和 ${other} 對調（${from} ⇄ ${target}）` : `${plate} 從 ${from} 移到 ${target}`) + "。不對可按「復原」");
+    return true;
+  }
+
+  /* ---------- 盤點模式：依現場逐格輸入車號 ---------- */
+  function startInventory() {
+    ui.inv = { slot: depot.order[0], done: {}, changed: 0 };
+    ui.selected = null; ui.moveMode = false; ui.suggestion = null;
+    render();
+  }
+  function renderInventory(box) {
+    const inv = ui.inv, id = inv.slot, cur = S.occ[id] || "";
+    const total = depot.order.length, done = Object.keys(inv.done).length;
+    box.innerHTML = `<div class="card inv-card"><b>盤點中</b>
+      <span>車位 <b style="font-size:16px">${id}</b>　系統記錄：<b>${cur ? esc(cur) : "空"}</b></span>
+      <label>現場是 <input id="inv-plate" list="inv-plates" size="7" value="${esc(cur)}" placeholder="空位留白"></label>
+      <datalist id="inv-plates">${allPlates().map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
+      <span class="row" style="margin:0">
+        <button id="inv-ok" class="primary" title="Enter">確定，下一格</button>
+        <button id="inv-prev">上一格</button>
+        <button id="inv-end">結束盤點</button>
+      </span>
+      <span class="muted">已盤點 ${done}/${total} 格、改了 ${inv.changed} 格。也可以直接點地圖上的車位跳過去。</span></div>`;
+    const inp = $("#inv-plate");
+    inp.focus(); inp.select();
+    inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); inventoryApply(inp.value); } };
+    $("#inv-ok").onclick = () => inventoryApply(inp.value);
+    $("#inv-prev").onclick = () => { inventoryStep(-1); render(); };
+    $("#inv-end").onclick = () => {
+      const n = inv.changed, d = Object.keys(inv.done).length;
+      ui.inv = null; render();
+      toast(`盤點結束：確認 ${d} 格，改了 ${n} 格`);
+    };
+  }
+  function inventoryStep(dir) {
+    const i = depot.order.indexOf(ui.inv.slot);
+    ui.inv.slot = depot.order[(i + dir + depot.order.length) % depot.order.length];
+  }
+  function inventoryApply(value) {
+    const inv = ui.inv, id = inv.slot, v = value.trim(), cur = S.occ[id] || "";
+    let msg = "";
+    if (v !== cur) {
+      if (v && S.washing && depot.slots[id].zoneType === "wash") { toast("洗車中，洗車區不能停車；要先在「洗車區」結束洗車"); return; }
+      pushUndo();
+      const elsewhere = v ? slotOf(v) : null;
+      if (v) S.occ[id] = v; else delete S.occ[id];
+      if (elsewhere) {
+        // 這台車系統記在別格：兩格對調，盤點到那格時再確認
+        if (cur) S.occ[elsewhere] = cur; else delete S.occ[elsewhere];
+        delete inv.done[elsewhere];
+        msg = `${v} 原本記在 ${elsewhere}，已對調${cur ? `（${elsewhere} 改為 ${cur}，盤點到那格時再確認）` : ""}`;
+      } else if (v) {
+        msg = `${id} 改為 ${v}${cur ? `，${cur} 改為不在場內` : ""}`;
+      } else {
+        msg = `${id} 改為空位，${cur} 改為不在場內`;
+      }
+      if (v && !PD.platesOf(S.schedule).includes(v)) msg += `；時刻表沒有 ${v}`;
+      inv.changed++;
+      invalidate();
+    }
+    inv.done[id] = true;
+    const last = depot.order.indexOf(id) === depot.order.length - 1;
+    if (last) {
+      const missing = depot.order.filter((x) => !inv.done[x]);
+      msg = (msg ? msg + "。" : "") + (missing.length ? `到最後一格了，還有 ${missing.length} 格沒盤點：${missing.join("、")}` : "全部車位都盤點完了，可以按「結束盤點」");
+    } else inventoryStep(1);
+    render();
+    if (msg) toast(msg);
   }
 
   function park(plate, slot) {
@@ -1207,9 +1295,53 @@
 
   /* ---------- 事件 ---------- */
   function bind() {
-    $("#map").addEventListener("click", (e) => {
+    let drag = null, suppressClick = false;
+    const svg = $("#map");
+    svg.addEventListener("click", (e) => {
+      if (suppressClick) { suppressClick = false; return; }
       const g = e.target.closest(".slot");
       if (g) onSlotClick(g.dataset.slot);
+    });
+    /* 拖曳車輛：放到空位＝移動，放到另一台車＝對調 */
+    svg.addEventListener("pointerdown", (e) => {
+      if (replay || anim || ui.inv || e.button !== 0) return;
+      const g = e.target.closest(".slot");
+      const id = g && g.dataset.slot;
+      if (!id || !S.occ[id]) return;
+      drag = { id, plate: S.occ[id], x0: e.clientX, y0: e.clientY, ghost: null };
+    });
+    const svgPoint = (e) => {
+      const pt = svg.createSVGPoint();
+      pt.x = e.clientX; pt.y = e.clientY;
+      return pt.matrixTransform(svg.getScreenCTM().inverse());
+    };
+    window.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      if (!drag.ghost) {
+        if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
+        const ns = "http://www.w3.org/2000/svg";
+        const g = document.createElementNS(ns, "g");
+        g.setAttribute("pointer-events", "none");
+        g.innerHTML = `<rect x="-34" y="-15" width="68" height="30" rx="5" fill="#0ea5e9" opacity="0.85"/>
+          <text x="0" y="5" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${esc(drag.plate)}</text>`;
+        svg.appendChild(g);
+        drag.ghost = g;
+        ui.selected = drag.plate;
+      }
+      const p = svgPoint(e);
+      drag.ghost.setAttribute("transform", `translate(${p.x},${p.y})`);
+    });
+    window.addEventListener("pointerup", (e) => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      if (!d.ghost) return; // 沒有拖動，當成一般點擊
+      suppressClick = true;
+      setTimeout(() => (suppressClick = false), 0);
+      d.ghost.remove();
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      const g = hit && hit.closest && hit.closest("#map .slot");
+      if (!g || g.dataset.slot === d.id || !moveOrSwap(d.plate, g.dataset.slot)) render();
     });
     document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { ui.tab = b.dataset.tab; render(); }));
     $("#now").onchange = (e) => {
@@ -1285,6 +1417,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (!$("#modal").hidden) $("#modal").hidden = true;
+        else if (ui.inv) { ui.inv = null; render(); }
         else { stopPlay(); ui.selected = null; ui.moveMode = false; ui.suggestion = null; replay = null; render(); }
       }
     });
