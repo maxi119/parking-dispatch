@@ -533,6 +533,11 @@
     const soon = S.schedule
       .filter((r) => r.back != null && !r.off && !inside.has(r.plate) && r.back >= S.now && r.back <= S.now + 30)
       .sort((a, b) => a.back - b.back);
+    /* 晚回：回場時間已過（3 小時內）、還沒進場，也還沒到下一班出車（連班不回站的不算） */
+    const late = S.schedule
+      .filter((r) => r.back != null && !r.off && !inside.has(r.plate) && !vehStatus(r.plate) && r.back < S.now && r.back >= S.now - 180 &&
+        !S.schedule.some((x) => x.plate === r.plate && !x.off && x.out >= r.back && x.out <= S.now))
+      .sort((a, b) => a.back - b.back);
     const empties = depot.order.filter((id) => !S.occ[id] && !(S.washing && depot.slots[id].zoneType === "wash")).length;
     let h = `<h3>車輛回場</h3>
       <div class="row"><label>車號 <input id="arr-plate" list="plates-out" size="8" value="${esc(ui.arrPlate)}"></label>
@@ -543,6 +548,10 @@
     if (soon.length) {
       h += `<div class="row"><span class="muted">30 分鐘內回場：</span><span class="chips">${soon
         .map((r) => { const pr = PD.planRowFor(S.plan, r.plate, r.back); return `<button data-soon="${esc(r.plate)}" data-t="${r.back}">${esc(r.plate)} ${PD.m2t(r.back)}${pr && pr.slot ? " → " + pr.slot : ""}</button>`; }).join("")}</span></div>`;
+    }
+    if (late.length) {
+      h += `<div class="row"><span class="muted late-label">晚回：</span><span class="chips">${late
+        .map((r) => { const pr = PD.planRowFor(S.plan, r.plate, S.now); return `<button class="late" data-soon="${esc(r.plate)}" data-t="${S.now}" title="應 ${PD.m2t(r.back)} 回場，按下以現在時間查建議車位">${esc(r.plate)} 晚 ${S.now - r.back} 分${pr && pr.slot ? " → " + pr.slot : ""}</button>`; }).join("")}</span></div>`;
     }
     const sg = ui.suggestion;
     if (sg) {
