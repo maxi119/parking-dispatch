@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 maxi119. All rights reserved. 版權所有，未經授權不得複製、修改或散布。詳見 LICENSE。 */
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -123,3 +124,5 @@ td.lv-bad::before { content: "●"; color: #dc2626; }
   border: 1px solid; border-radius: 999px; padding: 0 8px; background: #fff; white-space: nowrap;
 }
 .route-chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+.site-footer { text-align: center; color: #94a3b8; font-size: 12px; padding: 4px 12px 16px; }

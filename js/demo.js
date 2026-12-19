@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 maxi119. All rights reserved. 版權所有，未經授權不得複製、修改或散布。詳見 LICENSE。 */
 /* 範例時刻表產生器（固定亂數種子，每次結果相同） */
 (function (root) {
   "use strict";

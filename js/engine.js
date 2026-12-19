@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 maxi119. All rights reserved. 版權所有，未經授權不得複製、修改或散布。詳見 LICENSE。 */
 /* 調度引擎：出車檢查、衝突評估、入庫建議、整場重排、模擬（見 PLAN.md 第 3、4 節） */
 (function (root) {
   "use strict";

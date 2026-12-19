@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 maxi119. All rights reserved. 版權所有，未經授權不得複製、修改或散布。詳見 LICENSE。 */
 /* 場站設定與阻擋圖建構（見 PLAN.md 第 3、6 節） */
 (function (root) {
   "use strict";

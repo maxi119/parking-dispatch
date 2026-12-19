@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 maxi119. All rights reserved. 版權所有，未經授權不得複製、修改或散布。詳見 LICENSE。 */
 /* 畫面與操作 */
 (function () {
   "use strict";
@@ -779,6 +780,10 @@
       ctx.textAlign = "right";
       ctx.fillText(view.ev.conflicts ? `⚠ 會被擋 ${view.ev.conflicts} 台` : "✅ 全部可直出", 1960, 60);
       ctx.drawImage(img, 0, head);
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "22px 'Noto Sans TC','Microsoft JhengHei',sans-serif";
+      ctx.fillText("© 2026 maxi119 場站停車調度", 40, cv.height - 18);
       cv.toBlob((blob) => {
         shareBlob = blob;
         $("#share-img").src = URL.createObjectURL(blob);
