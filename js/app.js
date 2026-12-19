@@ -40,6 +40,8 @@
     depot = PD.buildDepot(st.depotCfg);
     const plates = PD.platesOf(st.schedule);
     st.occ = PD.rearrange(depot, plates, PD.depMapAt(st.schedule, plates, st.now), {}).occ;
+    st.demo = true; // 範例資料：時間停在清晨，手動時間
+    localStorage.setItem("pd.clock", "manual");
     return st;
   }
   function load() {
@@ -249,8 +251,11 @@
     const real = clockMode() === "real";
     const cb = $("#btn-clock");
     cb.className = "clock-mode " + (real ? "live" : "manual");
-    cb.textContent = real ? "● 實際時間" : "手動時間 → 改回實際時間";
-    cb.title = real ? "時鐘跟著電腦時間；調整時間或推進會改成手動" : "目前是手動時間（練習、模擬用）";
+    cb.textContent = real ? (autoOn() ? "● 實際時間・自動" : "● 實際時間") : "手動時間 → 改回實際時間";
+    cb.title = real ? `時鐘跟著電腦時間${autoOn() ? "，出車、回場照時刻表自動更新（「動態」分頁可關閉、修正）" : ""}；調整時間或推進會改成手動` : "目前是手動時間（練習、模擬用）";
+    const bn = $("#banner");
+    bn.hidden = !(S.demo && !real);
+    if (!bn.hidden) bn.innerHTML = `這是<b>範例資料</b>，時間停在清晨 ${PD.m2t(S.now)}（手動時間）。按時鐘旁的「改回實際時間」會照時刻表自動推進到現在；要用自己的資料，請到「時刻表」匯入班表。`;
     const total = depot.order.length;
     const used = Object.values(S.occ).filter(Boolean).length;
     const ev = view.ev;
@@ -466,6 +471,61 @@
 
   /* ---------- 分頁 ---------- */
   const tabs = {};
+
+  /* ---------- 動態：自動照時刻表的紀錄與修正 ---------- */
+  tabs.auto = function (p) {
+    const real = clockMode() === "real", on = autoOn();
+    const label = { out: "出場", back: "回場", move: "移車" };
+    let h = `<h3>動態</h3>
+      <div class="card"><label><input type="checkbox" id="au-on" ${on ? "checked" : ""}> 自動照時刻表更新</label>
+        <div class="muted">${real ? "" : "<b>目前是手動時間，不會自動更新。</b>"}出車時間到，車自動出場；回場時間到，自動停進第一建議車位。和現場不同時，在下面修正，或直接在地圖上拖曳。</div></div>`;
+    if (!autoLog.length) h += `<div class="muted">還沒有自動處理的紀錄（只保留這次開啟頁面之後的）。</div>`;
+    else h += `<ul class="auto-log">${autoLog.map((e, i) => {
+      const color = e.lv === "bad" ? COLOR.badS : e.lv === "warn" ? COLOR.slowS : COLOR.text;
+      const inside = slotOf(e.plate);
+      let btn = "";
+      if (e.type === "out" && !inside) btn = `<button data-au-notout="${i}" title="放回 ${e.slot}">還沒出車</button>`;
+      if (e.type === "back" && inside) btn = `<button data-au-notback="${i}">還沒回場</button><button data-au-else="${i}">停在別處</button>`;
+      return `<li><span class="t">${PD.m2t(e.t)}</span><b>${label[e.type] || ""}</b> <span style="color:${color}">${esc(e.msg)}</span>${btn ? `<div class="row">${btn}</div>` : ""}</li>`;
+    }).join("")}</ul>`;
+    p.innerHTML = h;
+    $("#au-on").onchange = (e) => {
+      localStorage.setItem(AUTO_KEY, e.target.checked ? "on" : "off");
+      render();
+      toast(e.target.checked ? "已開啟自動照時刻表（從現在開始）" : "已關閉自動照時刻表，出車、回場要手動記錄");
+    };
+    p.querySelectorAll("[data-au-notout]").forEach((b) => (b.onclick = () => {
+      const e = autoLog[+b.dataset.auNotout];
+      if (slotOf(e.plate)) return;
+      const before = Object.assign({}, S.occ);
+      let slot = e.slot && !S.occ[e.slot] ? e.slot : null;
+      if (!slot) { const r = PD.suggest(depot, S, e.plate, S.now); slot = r.list.length ? r.list[0].slot : null; }
+      if (!slot) { toast("沒有空位可以放回"); return; }
+      pushUndo();
+      S.occ[slot] = e.plate;
+      invalidate();
+      recordImpact(`${e.plate} 還沒出車，放回 ${slot}`, before);
+      render();
+      toast(`${e.plate} 放回 ${slot}，標成「應已出車」；開走時到「衝突」分頁按「已出場」`);
+    }));
+    p.querySelectorAll("[data-au-notback]").forEach((b) => (b.onclick = () => {
+      const e = autoLog[+b.dataset.auNotback], sl = slotOf(e.plate);
+      if (!sl) return;
+      const before = Object.assign({}, S.occ);
+      pushUndo();
+      delete S.occ[sl];
+      invalidate();
+      recordImpact(`${e.plate} 還沒回場（移出 ${sl}）`, before);
+      render();
+      toast(`${e.plate} 改為還沒回場；回來時用「入庫建議」`);
+    }));
+    p.querySelectorAll("[data-au-else]").forEach((b) => (b.onclick = () => {
+      const e = autoLog[+b.dataset.auElse];
+      ui.selected = e.plate; ui.moveMode = true;
+      render();
+      toast(`${e.plate} 已選取：點它實際停的車位（有車會對調），或直接拖曳`);
+    }));
+  };
 
   tabs.arrive = function (p, view) {
     const inside = inDepot();
@@ -823,15 +883,55 @@
     const m = d.getHours() * 60 + d.getMinutes();
     return PD.operatingMinute(m, prev, PD.dayStart(S.schedule));
   }
+  /* 自動照時刻表：實際時間模式下，出車時間到就出場、回場時間到就停進第一建議車位；
+     現場不同時再手動修正（「動態」分頁）。設定存在這台電腦 */
+  const AUTO_KEY = "pd.auto";
+  const autoOn = () => localStorage.getItem(AUTO_KEY) !== "off";
+  let autoLog = []; // 最近自動處理的事件（新的在前）
+  /* 從 from 推進到 to，照時刻表處理出車、回場、預約洗車。回傳處理的事件 */
+  function autoCatchUp(from, to) {
+    if (!autoOn() || to === from) return [];
+    let ranges;
+    if (to > from) ranges = [[from, to]];
+    else if (from >= 1440 || from - to > 720) ranges = [[from, Math.max(from, PD.dayEnd(S.schedule))], [-1, to]]; // 換了一天
+    else return []; // 時間小幅倒退（例如手動調過頭）：不重複處理
+    const events = [];
+    let undone = false;
+    for (const [a, b] of ranges) {
+      if (b <= a) continue;
+      const r = PD.simulate(depot, S, a + 1, b);
+      const ev = r.log.filter((e) => e.type === "out" || e.type === "back" || e.type === "move");
+      const changed = ev.length || !!r.washing !== !!S.washing;
+      if (!changed) continue;
+      if (!undone) { pushUndo(); undone = true; }
+      S.occ = r.finalOcc;
+      S.washing = r.washing;
+      events.push(...ev);
+    }
+    if (events.length) {
+      autoLog = events.map((e) => ({ t: e.t, type: e.type, plate: e.plate, slot: e.slot, from: e.from, lv: e.lv, msg: e.msg })).reverse().concat(autoLog).slice(0, 80);
+      invalidate();
+    }
+    return events;
+  }
+  function autoToast(events) {
+    if (!events.length) return;
+    const n = (k) => events.filter((e) => e.type === k).length;
+    const bad = events.filter((e) => e.lv === "bad").length;
+    toast(`自動照時刻表（到 ${PD.m2t(S.now)}）：出場 ${n("out")} 台、回場 ${n("back")} 台${n("move") ? `、洗車移車 ${n("move")} 台` : ""}${bad ? `，${bad} 件要注意` : ""}。和現場不同請到「動態」修正`);
+  }
   function setManualTime(t) {
     if (clockMode() !== "manual") { localStorage.setItem(CLOCK_KEY, "manual"); toast("已改成手動時間；要回到實際時間請按時鐘旁的「改回實際時間」"); }
     S.now = t;
   }
   function useRealClock() {
     localStorage.setItem(CLOCK_KEY, "real");
-    S.now = realNow(S.now);
-    invalidate(); render();
-    toast(`已改回實際時間 ${PD.m2t(S.now)}`);
+    const t = realNow(S.now);
+    invalidate();
+    const ev = autoCatchUp(S.now, t);
+    S.now = t;
+    render();
+    if (ev.length) autoToast(ev); else toast(`已改回實際時間 ${PD.m2t(S.now)}`);
   }
   function tickClock() {
     if (clockMode() !== "real" || play.on || anim) return;
@@ -840,9 +940,11 @@
     const a = document.activeElement;
     if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== "now") return; // 正在輸入，下一輪再更新
     const rolled = S.now >= 1440 && t < 1440;
+    const ev = autoCatchUp(S.now, t);
     S.now = t;
     render();
     if (rolled) toast("新的營運日開始了（沿用目前的時刻表；要換平日版、假日版請按「新的一天」）");
+    else autoToast(ev);
   }
 
   /* ---------- 換日、只載入存檔的時刻表 ---------- */
@@ -857,6 +959,7 @@
     if (!rows || !rows.length) { toast("這份時刻表是空的"); return; }
     pushUndo();
     S.schedule = rows;
+    delete S.demo;
     ensureRoutes();
     const shop = Object.keys(S.vehicles).filter((p) => vehStatus(p) === "shop");
     S.now = clockMode() === "real" ? realNow(S.now) : PD.dayStart(S.schedule, shop);
@@ -971,6 +1074,7 @@
 
   function setSchedule(rows, errors) {
     S.schedule = rows;
+    delete S.demo;
     ensureRoutes();
     ui.editRow = null;
     ui.offerGen = rows.length > 0;
@@ -1515,7 +1619,9 @@
     $("#btn-undo").onclick = () => {
       const u = undoStack.pop();
       if (!u) return;
+      const keepNow = clockMode() === "real" ? S.now : null; // 實際時間不倒退，免得自動處理重做一次
       Object.assign(S, JSON.parse(u));
+      if (keepNow != null) S.now = keepNow;
       ui.editRow = null; ui.impact = null;
       invalidate(); render(); toast("已復原");
     };
@@ -1573,7 +1679,9 @@
 
   load();
   bind();
-  if (clockMode() === "real") S.now = realNow(S.now);
+  let bootEvents = [];
+  if (clockMode() === "real") { const t = realNow(S.now); bootEvents = autoCatchUp(S.now, t); S.now = t; }
   render();
+  autoToast(bootEvents);
   setInterval(tickClock, 15000);
 })();
