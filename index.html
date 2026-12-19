@@ -16,8 +16,9 @@
     </div>
     <div class="clock">
       <label>現在時間 <span id="now-day" class="now-day" hidden title="已過午夜（同一個營運日）">翌</span><input type="time" id="now" step="300"></label>
+      <button id="btn-clock" class="clock-mode live">● 實際時間</button>
       <button data-step="-30" title="倒退 30 分鐘">−30 分</button>
-      <button data-step="30" title="只調整時鐘，不移動車輛">+30 分</button>
+      <button data-step="30" title="只調整時鐘，不移動車輛（會改成手動時間）">+30 分</button>
       <button id="btn-advance" title="依時刻表讓車出場、回場車自動停入建議車位">照時刻表推進 30 分</button>
       <button id="btn-newday" title="換成新一天的時刻表，時間跳到第一班出車前，停車位置不變">新的一天</button>
     </div>

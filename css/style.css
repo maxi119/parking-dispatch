@@ -140,3 +140,6 @@ table.sched tr.editing td { background: #e0f2fe; }
 #map .slot { touch-action: none; }
 .now-day { color: #b45309; font-weight: 700; }
 .now-day[hidden] { display: none; }
+.clock-mode { font-size: 12px; border-radius: 999px; padding: 2px 10px; }
+.clock-mode.live { color: #15803d; border-color: #86efac; background: #f0fdf4; cursor: default; }
+.clock-mode.manual { color: #b45309; border-color: #fcd34d; background: #fffbeb; font-weight: 700; }
