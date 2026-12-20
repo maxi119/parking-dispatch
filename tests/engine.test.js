@@ -434,7 +434,8 @@ test("回場車位表：預定車位優先，被占用時改建議別格", () =>
   const plan = PD.makeReturnPlan(depot, { occ: occ0, schedule: sc, washing: false, washRes: null }, T("04:30"));
   const sim = PD.simulate(depot, { occ: occ0, schedule: sc, washing: false, washRes: null, plan }, T("04:30"));
   const e = sim.log.find((x) => x.type === "back" && x.t >= T("12:00"));
-  const occ = Object.assign({}, sim.log[sim.log.indexOf(e) - 1].snap);
+  const occ = Object.assign({}, e.snap); // 回場那一刻的場內狀態（扣掉這台）
+  delete occ[e.slot];
   const st = { occ, schedule: sc, washing: false, washRes: null, plan };
   const sg = PD.suggest(depot, st, e.plate, e.t);
   assert.strictEqual(sg.planned.slot, e.slot);
@@ -485,6 +486,27 @@ test("換時刻表（週五→週六→週日→週一）：回場時看明天�
   const sum = (arr) => arr.reduce((a, x) => a + x.moved, 0);
   console.log(`   晚上要移的車（週五→六、六→日、日→一）：不看明天 ${res[false].map((x) => x.moved).join("、")}；看明天 ${res[true].map((x) => x.moved).join("、")}`);
   assert.ok(sum(res[true]) < sum(res[false]), "看明天的時刻表，三晚合計要移的車比較少");
+});
+
+test("預留車位：考慮稍後回場的車，收班後要移的車較少；設定可以調整", () => {
+  const sum = { "-1": 0, "0": 0, "3": 0 };
+  for (const seed of [7, 11, 99, 23]) {
+    const sc = PD.demoSchedule(seed);
+    const occ = PD.layoutFromSchedule(depot, sc).occ;
+    for (const k of [-1, 0, 3]) {
+      const sim = PD.simulate(depot, { occ, schedule: sc, washing: false, washRes: null, reserveTries: k }, PD.dayStart(sc));
+      assert.strictEqual(sim.sum.conflicts, 0);
+      assert.strictEqual(sim.sum.overflow, 0);
+      sum[k] += sim.night.moved;
+    }
+  }
+  console.log(`   4 組班表收班後要移的車合計：不預留 ${sum["-1"]}、預留（預設）${sum["0"]}、推演前 3 格 ${sum["3"]}`);
+  assert.ok(sum["0"] < sum["-1"]);
+  // 設定存在場站設定；st.reserveTries 可以暫時覆蓋
+  assert.strictEqual(PD.reserveTries(depot, {}), 0);
+  const d2 = PD.buildDepot(Object.assign({}, PD.DEFAULT_DEPOT, { reserveTries: 6 }));
+  assert.strictEqual(PD.reserveTries(d2, {}), 6);
+  assert.strictEqual(PD.reserveTries(d2, { reserveTries: -1 }), -1);
 });
 
 console.log(`\n全部 ${passed} 項通過`);

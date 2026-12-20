@@ -382,7 +382,8 @@
     const dm = PD.depMapAt(st.schedule, plates, t, st.tomorrow);
     const dep = PD.nextDep(st.schedule, plate, t, st.tomorrow);
     const planned = PD.planRowFor(st.plan, plate, t);
-    const list = PD.suggestCore(depot, st.occ, plate, dep, dm, { washing: st.washing, washRes: st.washRes, now: t, planned: planned && planned.slot, plannedAlt: planned && planned.alt });
+    const sopts = { washing: st.washing, washRes: st.washRes, now: t, planned: planned && planned.slot, plannedAlt: planned && planned.alt };
+    const list = PD.reserveList(depot, st.occ, plate, dep, dm, sopts, { schedule: st.schedule, tomorrow: st.tomorrow, t, until: Math.min(dep, PD.dayEnd(st.schedule)), tries: PD.reserveTries(depot, st) });
     return { plate, dep, list, planned };
   };
 
@@ -509,6 +510,54 @@
     return { items, before: { conflicts: a.conflicts, slow: a.slow }, after: { conflicts: b.conflicts, slow: b.slow } };
   };
 
+  /* 預留車位用：t 之後、until 之前會回場的車（不在場內），以及它們回場後的下一班出車 */
+  PD.ghostsAt = function (schedule, occ, plate, t, until, tomorrow) {
+    const inside = new Set(Object.values(occ).filter(Boolean));
+    const seen = new Set(), out = [];
+    const rows = schedule.filter((r) => !r.off && r.back != null && r.back > t && r.back <= until && r.plate !== plate && !inside.has(r.plate)).sort((a, b) => a.back - b.back);
+    for (const r of rows) {
+      if (seen.has(r.plate)) continue;
+      seen.add(r.plate);
+      out.push({ plate: r.plate, back: r.back, dep: PD.nextDep(schedule, r.plate, r.back, tomorrow) });
+    }
+    return out;
+  };
+
+  /* 預留車位的設定：-1 不預留；0 只把稍後回場的車算進「停裡面或外面」的判斷（預設）；
+     N > 0 另外試前 N 個候選車位，推演稍後回場的車會停哪，選結果最好的。
+     存在場站設定 reserveTries；st.reserveTries 可以暫時覆蓋（比較設定時用） */
+  PD.reserveTries = function (depot, st) {
+    if (st && st.reserveTries != null) return st.reserveTries;
+    const v = depot.cfg && depot.cfg.reserveTries;
+    return v != null ? v : 0;
+  };
+  PD.reserveList = function (depot, occ, plate, dep, dm, sopts, ctx) {
+    const tries = ctx.tries;
+    if (tries < 0 || !ctx.schedule) return PD.suggestCore(depot, occ, plate, dep, dm, sopts);
+    const g = PD.ghostsAt(ctx.schedule, occ, plate, ctx.t, ctx.until, ctx.tomorrow);
+    if (!g.length) return PD.suggestCore(depot, occ, plate, dep, dm, sopts);
+    const refDeps = Object.values(occ).filter(Boolean).map((p) => dm[p]).concat(g.map((x) => x.dep), [dep]).filter(isFinite);
+    const opts = Object.assign({}, sopts, { refDeps });
+    const list = PD.suggestCore(depot, occ, plate, dep, dm, opts);
+    if (!tries || list.length < 2) return list;
+    let best = null;
+    for (const c of list.slice(0, tries)) {
+      const o2 = Object.assign({}, occ, { [c.slot]: plate });
+      const dm2 = Object.assign({}, dm, { [plate]: dep });
+      const go = Object.assign({}, opts, { planned: null, plannedAlt: null });
+      for (const x of g) {
+        dm2[x.plate] = x.dep;
+        const l2 = PD.suggestCore(depot, o2, x.plate, x.dep, dm2, go);
+        if (l2.length) o2[l2[0].slot] = x.plate;
+      }
+      const ev = PD.evaluate(depot, o2, dm2);
+      const cost = ev.conflicts * PD.WEIGHTS.conflict + ev.moves * PD.WEIGHTS.move + ev.slow * PD.WEIGHTS.slow + c.score;
+      if (!best || cost < best.cost) best = { cost, c };
+    }
+    if (best.c !== list[0]) best.c.reasons.unshift({ lv: "info", t: "預留車位：考慮稍後回場的車，這格比較好" });
+    return [best.c].concat(list.filter((x) => x !== best.c));
+  };
+
   /* ---------- 模擬：依時刻表快轉 ---------- */
   PD.simulate = function (depot, st, t0, tEnd) {
     tEnd = tEnd != null ? tEnd : PD.dayEnd(st.schedule);
@@ -542,7 +591,8 @@
       const dm = PD.depMapAt(st.schedule, plates, t, st.tomorrow);
       const dep = PD.nextDep(st.schedule, plate, t, st.tomorrow);
       const planned = PD.planRowFor(st.plan, plate, t);
-      const list = PD.suggestCore(depot, occ, plate, dep, dm, { washing, washRes: st.washRes, now: t, planned: planned && planned.slot, plannedAlt: planned && planned.alt });
+      const sopts = { washing, washRes: st.washRes, now: t, planned: planned && planned.slot, plannedAlt: planned && planned.alt };
+      const list = PD.reserveList(depot, occ, plate, dep, dm, sopts, { schedule: st.schedule, tomorrow: st.tomorrow, t, until: Math.min(dep, tEnd), tries: PD.reserveTries(depot, st) });
       if (!list.length) return null;
       occ[list[0].slot] = plate;
       const alt = list.slice(1).find((x) => !x.reasons.some((r) => r.lv === "bad")); // 備用車位：不擋車、不被擋

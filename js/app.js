@@ -71,7 +71,7 @@
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { console.warn(e); }
   }
   function pushUndo() {
-    undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing, schedule: S.schedule, vehicles: S.vehicles, plan: S.plan || null }));
+    undoStack.push(JSON.stringify({ occ: S.occ, now: S.now, washing: S.washing, schedule: S.schedule, vehicles: S.vehicles, plan: S.plan || null, depotCfg: S.depotCfg }));
     if (undoStack.length > 30) undoStack.shift();
   }
   function invalidate() { stopPlay(); sim = null; replay = null; ui.impact = null; }
@@ -776,7 +776,40 @@
             `<tr class="click ${replay && replay.idx === i ? "sel" : ""}" data-i="${i}"><td class="lv-${e.lv}"> ${PD.m2t(e.t)}</td><td>${esc(e.msg)}${e.reasons && e.lv !== "ok" ? `<div class="muted">${esc(e.reasons.join("；"))}</div>` : ""}</td></tr>`))
           .join("")}</table></div>`;
     }
+    const rt = PD.reserveTries(depot, {});
+    const rtOpts = [[-1, "不預留"], [0, "預留：把稍後回場的車算進去（預設）"], [3, "預留＋推演前 3 個車位"], [6, "預留＋推演前 6 個車位"], [10, "預留＋推演前 10 個車位"]];
+    if (!rtOpts.some((o) => o[0] === rt)) rtOpts.push([rt, `預留＋推演前 ${rt} 個車位`]);
+    h += `<details class="card" ${ui.rsOpen ? "open" : ""} id="rs-box"><summary><b>預留車位設定</b> <span class="muted">（目前：${esc(rtOpts.find((o) => o[0] === rt)[1])}）</span></summary>
+      <div class="muted">車回場時，替稍後才回來、明天卻比較早出的車留外側車位，晚上要移的車會少一些。推演的車位越多算得越久，也可能為了晚上好排而讓白天變差，請用實際時刻表比較後再決定。</div>
+      <div class="row"><label>設定 <select id="rs-tries">${rtOpts.map((o) => `<option value="${o[0]}" ${o[0] === rt ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select></label>
+      <button id="rs-compare">用目前的時刻表比較各設定</button></div>
+      ${ui.rsCompare ? `<table><tr><th>設定</th><th>白天被擋</th><th>斜出</th><th>沒車位</th><th>收班後重排要移</th><th>計算時間</th></tr>${ui.rsCompare.map((r) =>
+        `<tr class="${r.k === rt ? "sel" : ""}"><td>${esc(r.name)}</td><td>${r.conflicts}</td><td>${r.slow}</td><td>${r.overflow}</td><td>${r.moved == null ? "排不下" : r.moved + " 台"}</td><td>${(r.ms / 1000).toFixed(1)} 秒</td></tr>`).join("")}</table>
+        <div class="muted">從 ${PD.m2t(ui.rsCompare.t0)} 模擬到收班，再依明天的時刻表試算整場重排。</div>` : ""}
+    </details>`;
     p.innerHTML = h;
+    $("#rs-box").ontoggle = (e) => (ui.rsOpen = e.target.open);
+    $("#rs-tries").onchange = (e) => {
+      pushUndo();
+      S.depotCfg.reserveTries = +e.target.value;
+      depot = PD.buildDepot(S.depotCfg);
+      invalidate(); render();
+      toast(`預留車位改為：${rtOpts.find((o) => o[0] === +e.target.value)[1]}`);
+    };
+    $("#rs-compare").onclick = () => {
+      toast("比較中，約需數秒…");
+      setTimeout(() => {
+        const rows = [];
+        for (const [k, name] of rtOpts) {
+          const t0 = performance.now();
+          const r = PD.simulate(depot, stx({ reserveTries: k }), S.now);
+          rows.push({ k, name, conflicts: r.sum.conflicts, slow: r.sum.slow, overflow: r.sum.overflow, moved: r.night.occ ? r.night.moved : null, ms: performance.now() - t0 });
+        }
+        rows.t0 = S.now;
+        ui.rsCompare = rows; ui.rsOpen = true;
+        render();
+      }, 30);
+    };
     $("#sim-run").onclick = () => {
       stopPlay();
       sim = PD.simulate(depot, stx(), S.now);
@@ -1859,6 +1892,7 @@
       const keepNow = clockMode() === "real" ? S.now : null; // 實際時間不倒退，免得自動處理重做一次
       Object.assign(S, JSON.parse(u));
       if (keepNow != null) S.now = keepNow;
+      depot = PD.buildDepot(S.depotCfg);
       ui.editRow = null; ui.impact = null;
       invalidate(); render(); toast("已復原");
     };
