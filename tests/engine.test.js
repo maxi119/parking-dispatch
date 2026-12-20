@@ -454,4 +454,37 @@ test("回場車位表：預定車位優先，被占用時改建議別格", () =>
   assert.strictEqual(PD.suggest(depot, Object.assign({}, st, { plan: null }), e.plate, e.t).planned, null);
 });
 
+test("換時刻表（週五→週六→週日→週一）：回場時看明天的時刻表，晚上要移的車較少", () => {
+  // 同一批 36 台：平日全出，週六 28 台、週日 22 台出車（其餘休班），時間各不相同
+  const rnd = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const dayOf = (seed, active) => {
+    const all = PD.demoSchedule(seed, 36), r = rnd(seed * 13 + 1);
+    const keep = new Set(PD.platesOf(all).map((p) => [r(), p]).sort((a, b) => a[0] - b[0]).slice(0, active).map((x) => x[1]));
+    return all.filter((x) => keep.has(x.plate));
+  };
+  const night = (occ, today, tomorrow, look) => {
+    const sim = PD.simulate(depot, { occ, schedule: today, tomorrow: look ? tomorrow : null, washing: false, washRes: null }, PD.dayStart(today));
+    const plates = Object.values(sim.finalOcc).filter(Boolean);
+    const t1 = PD.dayStart(tomorrow), dm = {};
+    for (const p of plates) dm[p] = PD.nextDep(tomorrow, p, t1);
+    const re = PD.rearrange(depot, plates, dm, { washing: false, washRes: null, origin: sim.finalOcc });
+    return { day: sim.sum, moved: re.moved.length, after: PD.evaluate(depot, re.occ, dm).conflicts, occ: re.occ };
+  };
+  const W = dayOf(7, 36), S = dayOf(101, 28), U = dayOf(211, 22), M = dayOf(307, 36);
+  const res = {};
+  for (const look of [false, true]) {
+    const fs = night(PD.layoutFromSchedule(depot, W).occ, W, S, look);
+    const su = night(fs.occ, S, U, look);
+    const um = night(su.occ, U, M, look);
+    res[look] = [fs, su, um];
+    for (const x of res[look]) {
+      assert.strictEqual(x.after, 0, "晚上重排後，隔天早上不會被擋");
+      assert.strictEqual(x.day.overflow, 0);
+    }
+  }
+  const sum = (arr) => arr.reduce((a, x) => a + x.moved, 0);
+  console.log(`   晚上要移的車（週五→六、六→日、日→一）：不看明天 ${res[false].map((x) => x.moved).join("、")}；看明天 ${res[true].map((x) => x.moved).join("、")}`);
+  assert.ok(sum(res[true]) < sum(res[false]), "看明天的時刻表，三晚合計要移的車比較少");
+});
+
 console.log(`\n全部 ${passed} 項通過`);
